@@ -1,0 +1,16 @@
+{
+  "name": "vv-login",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev:backend": "bun run --filter @vv-login/backend dev",
+    "dev:frontend": "bun run --filter @vv-login/frontend dev",
+    "typecheck": "bun run --filter '*' typecheck",
+    "build": "bun run --filter @vv-login/frontend build"
+  },
+  "license": "MIT"
+}
