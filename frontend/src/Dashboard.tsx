@@ -17,7 +17,7 @@ import {
 } from "recharts";
 import type { ApiResponse, DashboardAnalytics, PublicUser } from "../../shared/types";
 import { ApiRequestError, apiRequest, jsonRequest } from "./api";
-import { Card, CivicHeatmap, EmptyState, LoadingState, PageHeader, Toast, type Theme } from "./DashboardShell";
+import { Card, CivicHeatmap, EmptyState, Icon, LoadingState, PageHeader, Toast, type Theme } from "./DashboardShell";
 
 const statuses = ["Submitted", "Assigned", "In Progress", "Awaiting Verification", "Verified", "Reopened", "Closed"];
 
@@ -57,11 +57,19 @@ export default function Dashboard() {
     if (savedTheme === "dark" || savedTheme === "light") return savedTheme;
     return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => localStorage.getItem("repairloop-sidebar") === "collapsed"
+  );
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("repairloop-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem("repairloop-sidebar", sidebarCollapsed ? "collapsed" : "expanded");
+  }, [sidebarCollapsed]);
 
   async function loadAll() {
     const profile = await apiRequest<ApiResponse>("/api/profile");
@@ -450,6 +458,18 @@ export default function Dashboard() {
           ["scan", "Scan & report"], ["assets", "Assets"], ["impact", "Community impact"],
           ["heatmap", "Problem heatmap"], ["notifications", "Notifications"], ["profile", "Profile"],
         ];
+  function getNavIcon(label: string): "grid" | "search" | "bell" | "profile" | "report" | "scan" | "asset" | "impact" | "map" | "complaint" {
+    if (label === "Overview") return "grid";
+    if (label.includes("complaint") || label.includes("Complaints")) return "complaint";
+    if (label.includes("Report")) return "report";
+    if (label.includes("Scan")) return "scan";
+    if (label.includes("Assets")) return "asset";
+    if (label.includes("Impact")) return "impact";
+    if (label.includes("heatmap")) return "map";
+    if (label.includes("Notifications")) return "bell";
+    if (label.includes("Profile") || label.includes("Users")) return "profile";
+    return "grid";
+  }
   const selectedComplaint = complaints.find((item) => item._id === selectedComplaintId);
   const visibleComplaints = complaints.filter((item) => {
     const search = complaintSearch.trim().toLowerCase();
@@ -469,23 +489,34 @@ export default function Dashboard() {
     count: dashboard?.statusBreakdown.find((item) => item.status === status)?.count ?? 0,
   }));
   const statusColors: Record<string, string> = {
-    Submitted: "#d8aa4d",
-    Assigned: "#60a184",
-    "In Progress": "#6d88c2",
-    "Awaiting Verification": "#b18bce",
-    Verified: "#3d9363",
-    Reopened: "#c56d5e",
-    Closed: "#829087",
+    Submitted: "var(--aura-warning)",
+    Assigned: "var(--aura-accent)",
+    "In Progress": "var(--aura-info)",
+    "Awaiting Verification": "var(--aura-lime)",
+    Verified: "var(--aura-accent)",
+    Reopened: "var(--aura-danger)",
+    Closed: "var(--aura-muted)",
   };
   const formatMonth = (month: string) =>
     new Date(`${month}-01T00:00:00Z`).toLocaleDateString(undefined, { month: "short", year: "2-digit", timeZone: "UTC" });
 
   return (
     <div className="rl-layout">
-      <aside className="rl-sidebar">
-        <a className="rl-brand" href="/dashboard" aria-label="RepairLoop overview">
-          <span>RL</span><div><strong>RepairLoop</strong><small>Report. Repair. Verify.</small></div>
-        </a>
+      {mobileNavOpen && <button type="button" className="rl-mobile-backdrop" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
+      <aside className={`rl-sidebar${sidebarCollapsed ? " collapsed" : ""}${mobileNavOpen ? " open" : ""}`}>
+        <div className="rl-brand-row">
+          <a className="rl-brand" href="/dashboard" aria-label="RepairLoop overview">
+            <span>RL</span><div><strong>RepairLoop</strong><small>Report. Repair. Verify. Prevent.</small></div>
+          </a>
+          <button
+            type="button"
+            className="rl-sidebar-collapse"
+            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+          >
+            <Icon name="chevron" size={16} />
+          </button>
+        </div>
         <p className="rl-nav-caption">WORKSPACE</p>
         <nav className="rl-sidebar-nav" aria-label={`${user?.role ?? "Citizen"} dashboard`}>
           {navItems.map(([id, label]) => (
@@ -494,9 +525,12 @@ export default function Dashboard() {
               type="button"
               className={(tab === id || (tab === "details" && id === "complaints")) ? "active" : ""}
               aria-current={tab === id ? "page" : undefined}
-              onClick={() => setTab(id)}
+              onClick={() => {
+                setTab(id);
+                setMobileNavOpen(false);
+              }}
             >
-              <span className="rl-nav-icon" aria-hidden="true">{label.charAt(0)}</span>
+              <span className="rl-nav-icon" aria-hidden="true"><Icon name={getNavIcon(label)} size={17} /></span>
               <span>{label}</span>
               {id === "notifications" && notifications.length > 0 && <small>{notifications.length}</small>}
             </button>
@@ -505,13 +539,18 @@ export default function Dashboard() {
         <div className="rl-sidebar-user">
           <div className="rl-avatar">{user?.name?.slice(0, 1).toUpperCase() ?? "?"}</div>
           <div><strong>{user?.name ?? "Loading account"}</strong><small>{user?.role ?? " "}</small></div>
-          <button type="button" aria-label="Log out" onClick={() => void logout()}>↗</button>
+          <button type="button" aria-label="Log out" onClick={() => void logout()}><Icon name="logout" size={17} /></button>
         </div>
       </aside>
 
       <main className="rl-workspace">
         <header className="rl-topbar">
-          <div><span>REPAIRLOOP / {user?.role?.toUpperCase() ?? "ACCOUNT"}</span><h1>{pageTitle}</h1></div>
+          <div className="rl-topbar-heading">
+            <button type="button" className="rl-mobile-menu" aria-label="Open navigation" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(true)}>
+              <Icon name="menu" size={19} />
+            </button>
+            <div><span>REPAIRLOOP / {user?.role?.toUpperCase() ?? "ACCOUNT"}</span><h1>{pageTitle}</h1></div>
+          </div>
           <div className="rl-topbar-tools">
             <form
               className="rl-global-search"
@@ -521,7 +560,7 @@ export default function Dashboard() {
                 setTab(user?.role === "worker" ? "assignments" : "complaints");
               }}
             >
-              <span aria-hidden="true">⌕</span>
+              <span aria-hidden="true"><Icon name="search" size={16} /></span>
               <input
                 aria-label="Search complaints"
                 placeholder="Search complaints"
@@ -536,10 +575,10 @@ export default function Dashboard() {
               title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
               onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
             >
-              <span aria-hidden="true">{theme === "dark" ? "☀" : "◐"}</span>
+              <Icon name={theme === "dark" ? "sun" : "moon"} size={17} />
             </button>
             <button type="button" className="rl-notification-button" onClick={() => setTab("notifications")} aria-label={`${notifications.length} unread updates`}>
-              <span aria-hidden="true">◎</span><span>{notifications.length}</span>
+              <Icon name="bell" size={17} /><span>{notifications.length}</span>
             </button>
             <button type="button" className="rl-top-profile" onClick={() => setTab("profile")}>Profile</button>
           </div>
@@ -590,13 +629,13 @@ export default function Dashboard() {
                   ? <p className="rl-chart-empty">{loading ? "Loading monthly data…" : dashboard ? "No monthly complaint history yet." : "Analytics are unavailable."}</p>
                   : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
                       <LineChart data={dashboard.monthly} margin={{ top: 8, right: 12, bottom: 4, left: -18 }}>
-                        <CartesianGrid stroke="#e9eee9" strokeDasharray="3 3" />
+                        <CartesianGrid stroke="var(--aura-border)" strokeDasharray="3 3" />
                         <XAxis dataKey="month" tickFormatter={formatMonth} minTickGap={22} />
                         <YAxis allowDecimals={false} />
                         <Tooltip labelFormatter={(value) => formatMonth(String(value))} />
                         <Legend />
-                        <Line type="monotone" dataKey="reported" name="Reported" stroke="#d7a43e" strokeWidth={2.5} dot={false} />
-                        <Line type="monotone" dataKey="resolved" name="Resolved" stroke="#3d9363" strokeWidth={2.5} dot={false} />
+                        <Line type="monotone" dataKey="reported" name="Reported" stroke="var(--aura-warning)" strokeWidth={2.5} dot={false} />
+                        <Line type="monotone" dataKey="resolved" name="Resolved" stroke="var(--aura-accent)" strokeWidth={2.5} dot={false} />
                       </LineChart>
                     </ResponsiveContainer></div>}
               </article>
@@ -606,11 +645,11 @@ export default function Dashboard() {
                   ? <p className="rl-chart-empty">{loading ? "Loading categories…" : dashboard ? "No categorized complaints yet." : "Analytics are unavailable."}</p>
                   : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
                       <BarChart data={dashboard.categoryBreakdown} margin={{ top: 8, right: 12, bottom: 46, left: -18 }}>
-                        <CartesianGrid stroke="#e9eee9" strokeDasharray="3 3" />
+                        <CartesianGrid stroke="var(--aura-border)" strokeDasharray="3 3" />
                         <XAxis dataKey="category" interval={0} angle={-24} textAnchor="end" height={62} />
                         <YAxis allowDecimals={false} />
                         <Tooltip />
-                        <Bar dataKey="count" name="Complaints" fill="#d7a43e" radius={[5, 5, 0, 0]} />
+                        <Bar dataKey="count" name="Complaints" fill="var(--aura-accent)" radius={[5, 5, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer></div>}
               </article>
@@ -620,11 +659,11 @@ export default function Dashboard() {
                   ? <p className="rl-chart-empty">{loading ? "Loading resolution times…" : dashboard ? "No verified or closed repairs to measure yet." : "Analytics are unavailable."}</p>
                   : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
                       <BarChart data={dashboard.resolutionByCategory} layout="vertical" margin={{ top: 8, right: 24, bottom: 8, left: 12 }}>
-                        <CartesianGrid stroke="#e9eee9" strokeDasharray="3 3" />
+                        <CartesianGrid stroke="var(--aura-border)" strokeDasharray="3 3" />
                         <XAxis type="number" tickFormatter={(value) => `${value}d`} />
                         <YAxis type="category" dataKey="category" width={112} />
                         <Tooltip formatter={(value) => [`${value} days`, "Average resolution"]} />
-                        <Bar dataKey="averageDays" name="Average days" fill="#6484b7" radius={[0, 5, 5, 0]} />
+                        <Bar dataKey="averageDays" name="Average days" fill="var(--aura-info)" radius={[0, 5, 5, 0]} />
                       </BarChart>
                     </ResponsiveContainer></div>}
               </article>
@@ -634,11 +673,11 @@ export default function Dashboard() {
                   ? <p className="rl-chart-empty">{loading ? "Loading recurrence history…" : dashboard ? "No repeat reports for registered assets yet." : "Analytics are unavailable."}</p>
                   : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
                       <LineChart data={dashboard.recurringTrend} margin={{ top: 8, right: 12, bottom: 4, left: -18 }}>
-                        <CartesianGrid stroke="#e9eee9" strokeDasharray="3 3" />
+                        <CartesianGrid stroke="var(--aura-border)" strokeDasharray="3 3" />
                         <XAxis dataKey="month" tickFormatter={formatMonth} minTickGap={22} />
                         <YAxis allowDecimals={false} />
                         <Tooltip labelFormatter={(value) => formatMonth(String(value))} />
-                        <Line type="monotone" dataKey="count" name="Reports on repeat assets" stroke="#bd6d58" strokeWidth={2.5} activeDot={{ r: 5 }} />
+                        <Line type="monotone" dataKey="count" name="Reports on repeat assets" stroke="var(--aura-danger)" strokeWidth={2.5} activeDot={{ r: 5 }} />
                       </LineChart>
                     </ResponsiveContainer></div>}
               </article>

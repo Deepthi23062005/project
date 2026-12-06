@@ -3,6 +3,37 @@ import L from "leaflet";
 
 export type Theme = "dark" | "light";
 
+export function Icon({
+  name,
+  size = 18,
+}: {
+  name: "grid" | "search" | "bell" | "sun" | "moon" | "menu" | "profile" | "logout" | "chevron" | "report" | "scan" | "asset" | "impact" | "map" | "complaint";
+  size?: number;
+}) {
+  const paths: Record<typeof name, ReactNode> = {
+    grid: <><rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="3" width="7" height="7" rx="2" /><rect x="3" y="14" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /></>,
+    search: <><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></>,
+    bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
+    sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42" /></>,
+    moon: <path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2Z" />,
+    menu: <><path d="M4 7h16M4 12h16M4 17h16" /></>,
+    profile: <><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.2-6 8-6s6.5 2 8 6" /></>,
+    logout: <><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M14 8l4 4-4 4M18 12H8" /></>,
+    chevron: <path d="m9 18 6-6-6-6" />,
+    report: <><path d="M12 3v18M3 12h18" /><circle cx="12" cy="12" r="9" /></>,
+    scan: <><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" /><path d="M7 12h10" /></>,
+    asset: <><path d="M3 21h18M5 21V8l7-5 7 5v13M9 12h6M9 16h6" /></>,
+    impact: <><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></>,
+    map: <><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3Z" /><path d="M9 3v15M15 6v15" /></>,
+    complaint: <><path d="M5 3h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-5 3V5a2 2 0 0 1 1-2Z" /><path d="M8 8h8M8 12h5" /></>,
+  };
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {paths[name]}
+    </svg>
+  );
+}
+
 export function Card({
   children,
   className = "",

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { ApiResponse, LoginBody, SignupBody } from "../../shared/types";
 import { apiRequest, jsonRequest } from "./api";
+import { Icon, type Theme } from "./DashboardShell";
 
 export default function Auth() {
   const scannedAssetId = new URLSearchParams(window.location.search).get("assetId") ?? "";
@@ -11,6 +12,14 @@ export default function Auth() {
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [scannedAsset, setScannedAsset] = useState<{ assetId: string; name: string; category: string; location: string } | null>(null);
+  const [theme, setTheme] = useState<Theme>(() =>
+    document.documentElement.dataset.theme === "light" ? "light" : "dark"
+  );
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("repairloop-theme", theme);
+  }, [theme]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -86,6 +95,14 @@ export default function Auth() {
 
   return (
     <main className="auth-shell">
+      <button
+        type="button"
+        className="auth-theme-toggle"
+        aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+        onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
+      >
+        <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />
+      </button>
       <section className="auth-intro" aria-label="About RepairLoop">
         <span className="auth-brand-mark" aria-hidden="true">RL</span>
         <p className="auth-kicker">REPAIRLOOP</p>
