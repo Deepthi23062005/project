@@ -17,6 +17,7 @@ import {
 } from "recharts";
 import type { ApiResponse, DashboardAnalytics, PublicUser } from "../../shared/types";
 import { ApiRequestError, apiRequest, jsonRequest } from "./api";
+import { Card, EmptyState, LoadingState, PageHeader, Toast, type Theme } from "./DashboardShell";
 
 const statuses = ["Submitted", "Assigned", "In Progress", "Awaiting Verification", "Verified", "Reopened", "Closed"];
 
@@ -46,6 +47,16 @@ export default function Dashboard() {
   const [statusFilter, setStatusFilter] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [selectedComplaintId, setSelectedComplaintId] = useState("");
+  const [theme, setTheme] = useState<Theme>(() => {
+    const savedTheme = localStorage.getItem("repairloop-theme");
+    if (savedTheme === "dark" || savedTheme === "light") return savedTheme;
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("repairloop-theme", theme);
+  }, [theme]);
 
   async function loadAll() {
     const profile = await apiRequest<ApiResponse>("/api/profile");
@@ -482,24 +493,55 @@ export default function Dashboard() {
       <main className="rl-workspace">
         <header className="rl-topbar">
           <div><span>REPAIRLOOP / {user?.role?.toUpperCase() ?? "ACCOUNT"}</span><h1>{pageTitle}</h1></div>
-          <div className="rl-top-actions">
-            <button type="button" onClick={() => setTab("notifications")}>Updates <span>{notifications.length}</span></button>
-            <button type="button" className="rl-top-profile" onClick={() => setTab("profile")}>Edit profile</button>
+          <div className="rl-topbar-tools">
+            <form
+              className="rl-global-search"
+              role="search"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setTab(user?.role === "worker" ? "assignments" : "complaints");
+              }}
+            >
+              <span aria-hidden="true">⌕</span>
+              <input
+                aria-label="Search complaints"
+                placeholder="Search complaints"
+                value={complaintSearch}
+                onChange={(event) => setComplaintSearch(event.target.value)}
+              />
+            </form>
+            <button
+              type="button"
+              className="rl-theme-toggle"
+              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+              title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+              onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
+            >
+              <span aria-hidden="true">{theme === "dark" ? "☀" : "◐"}</span>
+            </button>
+            <button type="button" className="rl-notification-button" onClick={() => setTab("notifications")} aria-label={`${notifications.length} unread updates`}>
+              <span aria-hidden="true">◎</span><span>{notifications.length}</span>
+            </button>
+            <button type="button" className="rl-top-profile" onClick={() => setTab("profile")}>Profile</button>
           </div>
         </header>
-        <div className={`rl-toast${message ? (success ? " success" : " error") : ""}`} role="status" aria-live="polite">
-          {loading ? "Loading live RepairLoop data..." : message}
-        </div>
+        {loading
+          ? <LoadingState label="Loading live RepairLoop data" />
+          : <Toast message={message} success={success} />}
 
         {tab === "overview" && (
           <div className="rl-page">
-            <section className="rl-welcome">
-              <div><span className="rl-eyebrow">{user?.role === "admin" ? "SYSTEM OVERVIEW" : user?.role === "worker" ? "YOUR WORK QUEUE" : "YOUR COMMUNITY DASHBOARD"}</span>
-                <h2>Welcome back, {user?.name?.split(" ")[0] ?? "there"}</h2>
-                <p>Track real reports and repairs from submission through verification.</p>
-              </div>
-              {user?.role === "citizen" && <button type="button" className="rl-primary" onClick={() => setTab("report")}>＋ Report an issue</button>}
-            </section>
+            <PageHeader
+              eyebrow={user?.role === "admin" ? "SYSTEM OVERVIEW" : user?.role === "worker" ? "YOUR WORK QUEUE" : "YOUR COMMUNITY DASHBOARD"}
+              title={`Welcome back, ${user?.name?.split(" ")[0] ?? "there"}`}
+              description="Track real reports and repairs from submission through verification."
+              actions={user?.role === "citizen" ? (
+                <>
+                  <button type="button" className="rl-secondary" onClick={() => setTab("scan")}>Scan QR</button>
+                  <button type="button" className="rl-primary" onClick={() => setTab("report")}>＋ Report an issue</button>
+                </>
+              ) : undefined}
+            />
             <section className="rl-stat-grid rl-stat-grid-six" aria-label="Complaint statistics">
               <article><span>Total complaints</span><strong>{dashboard?.summary.total ?? "—"}</strong><small>Within your authorized view</small></article>
               <article><span>Resolved complaints</span><strong>{dashboard?.summary.resolved ?? "—"}</strong><small>Verified or closed</small></article>
@@ -583,16 +625,20 @@ export default function Dashboard() {
               </article>
             </section>
             <section className="rl-content-grid">
-              <article className="rl-card">
+              <Card>
                 <div className="rl-card-heading"><div><span className="rl-eyebrow">LATEST REPORTS</span><h2>Recent complaints</h2></div>
                   <button type="button" className="rl-link-button" onClick={() => setTab(user?.role === "worker" ? "assignments" : "complaints")}>View records →</button>
                 </div>
                 {complaints.slice(0, 5).length === 0
-                  ? <p className="rl-empty">{loading ? "Loading complaints…" : dashboard ? "No complaints have been reported yet." : "Complaint records are unavailable."}</p>
+                  ? loading
+                    ? <LoadingState label="Loading complaints" />
+                    : dashboard
+                      ? <EmptyState title="No complaint records yet" description="Real complaint records will appear here when they are submitted." />
+                      : <EmptyState title="Complaint records unavailable" description="Authorized complaint data could not be loaded." />
                   : <div className="rl-activity-list">{complaints.slice(0, 5).map((item) => <button key={item._id} type="button" onClick={() => { setSelectedComplaintId(String(item._id)); setTab("details"); }}>
                       <span className="rl-activity-dot" /><span><strong>{item.title}</strong><small>{item.category} · {item.location}</small><small>{new Date(item.createdAt).toLocaleString()}</small></span>
                     </button>)}</div>}
-              </article>
+              </Card>
               <article className="rl-card">
                 <div className="rl-card-heading"><div><span className="rl-eyebrow">LATEST ACTIVITY</span><h2>Status & repair updates</h2></div></div>
                 {notifications.slice(0, 5).length === 0
