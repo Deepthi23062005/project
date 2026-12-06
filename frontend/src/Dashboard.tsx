@@ -17,7 +17,7 @@ import {
 } from "recharts";
 import type { ApiResponse, DashboardAnalytics, PublicUser } from "../../shared/types";
 import { ApiRequestError, apiRequest, jsonRequest } from "./api";
-import { Card, EmptyState, LoadingState, PageHeader, Toast, type Theme } from "./DashboardShell";
+import { Card, CivicHeatmap, EmptyState, LoadingState, PageHeader, Toast, type Theme } from "./DashboardShell";
 
 const statuses = ["Submitted", "Assigned", "In Progress", "Awaiting Verification", "Verified", "Reopened", "Closed"];
 
@@ -32,6 +32,11 @@ export default function Dashboard() {
   const [summary, setSummary] = useState<any>(null);
   const [dashboard, setDashboard] = useState<DashboardAnalytics | null>(null);
   const [impact, setImpact] = useState<any>(null);
+  const [heatmap, setHeatmap] = useState<ApiResponse["heatmap"] | null>(null);
+  const [heatmapCategory, setHeatmapCategory] = useState("");
+  const [heatmapStatus, setHeatmapStatus] = useState("");
+  const [heatmapSeverity, setHeatmapSeverity] = useState("");
+  const [selectedHeatmapIssue, setSelectedHeatmapIssue] = useState<any>(null);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [message, setMessage] = useState("");
   const [success, setSuccess] = useState(false);
@@ -63,12 +68,13 @@ export default function Dashboard() {
     if (!profile.user) throw new Error("Invalid profile response.");
     setUser(profile.user);
 
-    const [complaintData, assetData, notificationData, impactData, dashboardData] = await Promise.all([
+    const [complaintData, assetData, notificationData, impactData, dashboardData, heatmapData] = await Promise.all([
       apiRequest<ApiResponse>("/api/complaints"),
       apiRequest<ApiResponse>("/api/assets"),
       apiRequest<ApiResponse>("/api/notifications"),
       apiRequest<ApiResponse>("/api/community/impact"),
       apiRequest<ApiResponse>("/api/analytics/dashboard"),
+      apiRequest<ApiResponse>("/api/heatmap"),
     ]);
     if (!dashboardData.dashboard) throw new Error("The server returned invalid dashboard analytics.");
     setComplaints(complaintData.complaints ?? []);
@@ -76,6 +82,7 @@ export default function Dashboard() {
     setNotifications(notificationData.notifications ?? []);
     setImpact(impactData.impact ?? null);
     setDashboard(dashboardData.dashboard);
+    setHeatmap(heatmapData.heatmap ?? null);
 
     if (profile.user.role === "citizen" && scannedAssetId) {
       const assetData = await apiRequest<ApiResponse>(`/api/assets/${encodeURIComponent(scannedAssetId)}`);
@@ -116,6 +123,18 @@ export default function Dashboard() {
     });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (tab !== "heatmap") return;
+    const params = new URLSearchParams();
+    if (heatmapCategory) params.set("category", heatmapCategory);
+    if (heatmapStatus) params.set("status", heatmapStatus);
+    if (heatmapSeverity) params.set("severity", heatmapSeverity);
+    const query = params.toString();
+    void apiRequest<ApiResponse>(`/api/heatmap${query ? `?${query}` : ""}`)
+      .then((result) => setHeatmap(result.heatmap ?? null))
+      .catch((error) => notify(error instanceof Error ? error.message : "Could not load the heatmap.", false));
+  }, [tab, heatmapCategory, heatmapStatus, heatmapSeverity]);
 
   function notify(text: string, ok = true) {
     setMessage(text);
@@ -419,17 +438,17 @@ export default function Dashboard() {
   const navItems = user?.role === "admin"
     ? [
         ["overview", "Overview"], ["complaints", "Complaints"], ["assets", "Assets"],
-        ["users", "Users"], ["analytics", "Analytics"], ["notifications", "Notifications"], ["profile", "Profile"],
+        ["heatmap", "Problem heatmap"], ["users", "Users"], ["analytics", "Analytics"], ["notifications", "Notifications"], ["profile", "Profile"],
       ]
     : user?.role === "worker"
       ? [
           ["overview", "Overview"], ["assignments", "Assigned complaints"],
-          ["notifications", "Notifications"], ["profile", "Profile"],
+          ["heatmap", "Problem heatmap"], ["notifications", "Notifications"], ["profile", "Profile"],
         ]
       : [
           ["overview", "Overview"], ["complaints", "My complaints"], ["report", "Report issue"],
           ["scan", "Scan & report"], ["assets", "Assets"], ["impact", "Community impact"],
-          ["notifications", "Notifications"], ["profile", "Profile"],
+          ["heatmap", "Problem heatmap"], ["notifications", "Notifications"], ["profile", "Profile"],
         ];
   const selectedComplaint = complaints.find((item) => item._id === selectedComplaintId);
   const visibleComplaints = complaints.filter((item) => {
@@ -807,6 +826,95 @@ export default function Dashboard() {
               })}
                 {assets.length === 0 && <p className="rl-empty">{loading ? "Loading assets…" : "No assets have been registered."}</p>}</div>
             </section>
+          </div>
+        )}
+
+        {tab === "heatmap" && (
+          <div className="rl-page">
+            <PageHeader
+              eyebrow="CIVIC INTELLIGENCE"
+              title="Problem heatmap"
+              description="Real report locations are grouped around registered infrastructure coordinates."
+            />
+            <section className="rl-card rl-heatmap-controls">
+              <div className="rl-filters">
+                <label>
+                  <span className="sr-only">Filter by category</span>
+                  <select value={heatmapCategory} onChange={(event) => setHeatmapCategory(event.target.value)}>
+                    <option value="">All categories</option>
+                    {heatmap?.categories.map((category) => <option key={category} value={category}>{category}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className="sr-only">Filter by status</span>
+                  <select value={heatmapStatus} onChange={(event) => setHeatmapStatus(event.target.value)}>
+                    <option value="">All statuses</option>
+                    {heatmap?.statuses.map((status) => <option key={status} value={status}>{status}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className="sr-only">Filter by severity</span>
+                  <select value={heatmapSeverity} onChange={(event) => setHeatmapSeverity(event.target.value)}>
+                    <option value="">All severity</option>
+                    <option value="high">High / Critical</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                </label>
+                {(heatmapCategory || heatmapStatus || heatmapSeverity) && (
+                  <button type="button" className="rl-link-button" onClick={() => {
+                    setHeatmapCategory("");
+                    setHeatmapStatus("");
+                    setHeatmapSeverity("");
+                  }}>Clear filters</button>
+                )}
+              </div>
+              <div className="rl-heatmap-summary" aria-label="Heatmap coverage summary">
+                <span><strong>{heatmap?.positionedCount ?? 0}</strong> positioned reports</span>
+                <span><strong>{heatmap?.unpositionedCount ?? 0}</strong> not positioned</span>
+              </div>
+            </section>
+            <section className="rl-card rl-heatmap-card">
+              {!heatmap
+                ? <LoadingState label="Loading civic problem heatmap" />
+                : heatmap.zones.length === 0
+                  ? <EmptyState
+                      title="No positioned reports match"
+                      description="Reports appear only when they are linked to a registered asset with coordinates and match the selected filters."
+                    />
+                  : <CivicHeatmap
+                      zones={heatmap.zones}
+                      onIssue={(complaintId) => {
+                        const issue = heatmap.zones
+                          .flatMap((zone) => zone.complaints)
+                          .find((complaint) => complaint.id === complaintId);
+                        setSelectedHeatmapIssue(issue ?? null);
+                      }}
+                    />}
+            </section>
+            {selectedHeatmapIssue && (
+              <section className="rl-card rl-map-issue">
+                <div className="rl-card-heading">
+                  <div><span className="rl-eyebrow">SELECTED MAP ISSUE</span><h2>{selectedHeatmapIssue.title}</h2></div>
+                  <button type="button" className="rl-link-button" onClick={() => setSelectedHeatmapIssue(null)}>Close</button>
+                </div>
+                <div className="rl-detail-facts">
+                  <span><small>Category</small><strong>{selectedHeatmapIssue.category}</strong></span>
+                  <span><small>Location</small><strong>{selectedHeatmapIssue.location}</strong></span>
+                  <span><small>Status</small><strong>{selectedHeatmapIssue.status}</strong></span>
+                  <span><small>Priority</small><strong>{selectedHeatmapIssue.priority}</strong></span>
+                </div>
+                {complaints.some((item) => item._id === selectedHeatmapIssue.id) && (
+                  <button type="button" className="rl-primary" onClick={() => {
+                    setSelectedComplaintId(selectedHeatmapIssue.id);
+                    setTab("details");
+                  }}>Open authorized complaint details</button>
+                )}
+              </section>
+            )}
+            <p className="rl-map-disclaimer">
+              Map locations come from registered asset coordinates and recorded complaint links. They are not emergency geolocations and are not sent to official emergency services.
+            </p>
           </div>
         )}
 

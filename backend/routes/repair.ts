@@ -398,6 +398,144 @@ router.get("/notifications", requireAuthenticated, async (req, res) => {
   res.json({ message: "Complaint updates loaded.", notifications });
 });
 
+router.get("/heatmap", requireAuthenticated, async (req, res) => {
+  const category = typeof req.query.category === "string" ? req.query.category.trim() : "";
+  const status = typeof req.query.status === "string" ? req.query.status.trim() : "";
+  const severity = typeof req.query.severity === "string" ? req.query.severity.trim().toLowerCase() : "";
+
+  const complaintFilter: Record<string, unknown> = {};
+  if (category) complaintFilter.category = category;
+  if (status) complaintFilter.status = status;
+  if (severity === "high") complaintFilter.priority = { $in: ["Critical", "High"] };
+  if (severity === "medium") complaintFilter.priority = "Medium";
+  if (severity === "low") complaintFilter.priority = "Low";
+
+  const complaints = await Complaint.find(complaintFilter)
+    .select("_id title category location status priority asset assetCode createdAt")
+    .sort({ createdAt: -1 })
+    .lean();
+
+  if (complaints.length === 0) {
+    res.json({
+      message: "No complaint records match the heatmap filters.",
+      heatmap: { zones: [], categories: [], statuses: [], unpositionedCount: 0, positionedCount: 0 },
+    });
+    return;
+  }
+
+  const assetIds = complaints
+    .map((complaint) => complaint.asset)
+    .filter((asset): asset is Types.ObjectId => Boolean(asset));
+  const assetCodes = complaints
+    .map((complaint) => complaint.assetCode)
+    .filter((assetCode): assetCode is string => Boolean(assetCode));
+
+  const assets = assetIds.length || assetCodes.length
+    ? await Asset.find({
+        active: true,
+        $or: [
+          ...(assetIds.length ? [{ _id: { $in: assetIds } }] : []),
+          ...(assetCodes.length ? [{ assetId: { $in: assetCodes } }] : []),
+        ],
+      })
+      .select("assetId name category location coordinates")
+      .lean()
+    : [];
+
+  const assetById = new Map(assets.map((asset) => [asset._id.toString(), asset]));
+  const assetByCode = new Map(assets.map((asset) => [asset.assetId, asset]));
+  const grouped = new Map<string, {
+    key: string;
+    latitude: number;
+    longitude: number;
+    latitudeTotal: number;
+    longitudeTotal: number;
+    complaints: Array<{
+      id: string;
+      title: string;
+      category: string;
+      location: string;
+      status: string;
+      priority: string;
+      createdAt: Date;
+    }>;
+  }>();
+  let unpositionedCount = 0;
+
+  for (const complaint of complaints) {
+    const linkedAsset = complaint.asset
+      ? assetById.get(complaint.asset.toString())
+      : complaint.assetCode
+        ? assetByCode.get(complaint.assetCode)
+        : undefined;
+    if (
+      linkedAsset?.coordinates?.latitude == null ||
+      linkedAsset?.coordinates?.longitude == null
+    ) {
+      unpositionedCount += 1;
+      continue;
+    }
+
+    const latitude = linkedAsset.coordinates.latitude;
+    const longitude = linkedAsset.coordinates.longitude;
+    const key = `${latitude.toFixed(2)}:${longitude.toFixed(2)}`;
+    const zone = grouped.get(key) ?? {
+      key,
+      latitude: 0,
+      longitude: 0,
+      latitudeTotal: 0,
+      longitudeTotal: 0,
+      complaints: [],
+    };
+    zone.latitudeTotal += latitude;
+    zone.longitudeTotal += longitude;
+    zone.complaints.push({
+      id: complaint._id.toString(),
+      title: complaint.title,
+      category: complaint.category,
+      location: complaint.location,
+      status: complaint.status,
+      priority: complaint.priority ?? "Medium",
+      createdAt: complaint.createdAt,
+    });
+    grouped.set(key, zone);
+  }
+
+  const zones = [...grouped.values()].map((zone) => {
+    const complaintsInZone = zone.complaints;
+    const latitude = zone.latitudeTotal / complaintsInZone.length;
+    const longitude = zone.longitudeTotal / complaintsInZone.length;
+    const highPriorityCount = complaintsInZone.filter((item) => item.priority === "Critical" || item.priority === "High").length;
+    const unresolvedCount = complaintsInZone.filter((item) =>
+      !["Verified", "Closed"].includes(item.status)
+    ).length;
+    return {
+      key: zone.key,
+      latitude,
+      longitude,
+      count: complaintsInZone.length,
+      highPriorityCount,
+      unresolvedCount,
+      repeated: complaintsInZone.length >= 3,
+      complaints: complaintsInZone,
+    };
+  }).sort((left, right) => right.count - left.count);
+
+  const allCategories = await Complaint.distinct("category");
+  const allStatuses = await Complaint.distinct("status");
+
+  res.json({
+    message: "Civic problem heatmap loaded.",
+    heatmap: {
+      zones,
+      categories: allCategories.sort(),
+      statuses: allStatuses.sort(),
+      unpositionedCount,
+      positionedCount: complaints.length - unpositionedCount,
+    },
+  });
+});
+
 router.get("/community/impact", requireAuthenticated, requireRole("admin", "worker", "citizen"), async (_req, res) => {
   const now = new Date();
   const firstMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11, 1));

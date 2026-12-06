@@ -2,6 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import Auth from "./Auth";
 import Dashboard from "./Dashboard";
+import "leaflet/dist/leaflet.css";
 import "./style.css";
 
 const savedTheme = localStorage.getItem("repairloop-theme");

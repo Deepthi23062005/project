@@ -66,4 +66,28 @@ export interface ApiResponse {
   notifications?: any[];
   impact?: any;
   dashboard?: DashboardAnalytics;
+  heatmap?: {
+    zones: Array<{
+      key: string;
+      latitude: number;
+      longitude: number;
+      count: number;
+      highPriorityCount: number;
+      unresolvedCount: number;
+      repeated: boolean;
+      complaints: Array<{
+        id: string;
+        title: string;
+        category: string;
+        location: string;
+        status: string;
+        priority: string;
+        createdAt: string;
+      }>;
+    }>;
+    categories: string[];
+    statuses: string[];
+    unpositionedCount: number;
+    positionedCount: number;
+  };
 }
