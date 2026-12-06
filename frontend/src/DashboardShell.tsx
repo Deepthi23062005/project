@@ -49,14 +49,16 @@ export function PageHeader({
   title,
   description,
   actions,
+  className = "",
 }: {
   eyebrow: string;
   title: string;
   description?: string;
   actions?: ReactNode;
+  className?: string;
 }) {
   return (
-    <section className="rl-page-header">
+    <section className={`rl-page-header ${className}`}>
       <div>
         <span className="rl-eyebrow">{eyebrow}</span>
         <h2>{title}</h2>

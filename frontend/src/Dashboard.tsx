@@ -588,8 +588,9 @@ export default function Dashboard() {
           : <Toast message={message} success={success} />}
 
         {tab === "overview" && (
-          <div className="rl-page">
+          <div className="rl-page rl-overview">
             <PageHeader
+              className="rl-overview-hero"
               eyebrow={user?.role === "admin" ? "SYSTEM OVERVIEW" : user?.role === "worker" ? "YOUR WORK QUEUE" : "YOUR COMMUNITY DASHBOARD"}
               title={`Welcome back, ${user?.name?.split(" ")[0] ?? "there"}`}
               description="Track real reports and repairs from submission through verification."
@@ -600,90 +601,90 @@ export default function Dashboard() {
                 </>
               ) : undefined}
             />
-            <section className="rl-stat-grid rl-stat-grid-six" aria-label="Complaint statistics">
-              <article><span>Total complaints</span><strong>{dashboard?.summary.total ?? "—"}</strong><small>Within your authorized view</small></article>
-              <article><span>Resolved complaints</span><strong>{dashboard?.summary.resolved ?? "—"}</strong><small>Verified or closed</small></article>
-              <article><span>Pending complaints</span><strong>{dashboard?.summary.pending ?? "—"}</strong><small>Submitted, assigned, or reopened</small></article>
-              <article><span>In progress</span><strong>{dashboard?.summary.inProgress ?? "—"}</strong><small>Including verification requests</small></article>
-              <article><span>Overdue complaints</span><strong>{dashboard?.summary.overdue ?? "—"}</strong><small>Past their recorded deadline</small></article>
-              <article><span>Resolution rate</span><strong>{dashboard ? `${dashboard.summary.resolutionPercentage}%` : "—"}</strong><small>Resolved / total complaints</small></article>
+            <section className="rl-stat-grid rl-stat-grid-six rl-overview-kpis" aria-label="Complaint statistics">
+              <article className="rl-kpi-total"><span><i aria-hidden="true" /><span>Total complaints</span></span><strong>{dashboard?.summary.total ?? "—"}</strong><small>Within your authorized view</small></article>
+              <article className="rl-kpi-resolved"><span><i aria-hidden="true" /><span>Resolved complaints</span></span><strong>{dashboard?.summary.resolved ?? "—"}</strong><small>Verified or closed</small></article>
+              <article className="rl-kpi-pending"><span><i aria-hidden="true" /><span>Pending complaints</span></span><strong>{dashboard?.summary.pending ?? "—"}</strong><small>Submitted, assigned, or reopened</small></article>
+              <article className="rl-kpi-progress"><span><i aria-hidden="true" /><span>In progress</span></span><strong>{dashboard?.summary.inProgress ?? "—"}</strong><small>Including verification requests</small></article>
+              <article className="rl-kpi-overdue"><span><i aria-hidden="true" /><span>Overdue complaints</span></span><strong>{dashboard?.summary.overdue ?? "—"}</strong><small>Past their recorded deadline</small></article>
+              <article className="rl-kpi-rate"><span><i aria-hidden="true" /><span>Resolution rate</span></span><strong>{dashboard ? `${dashboard.summary.resolutionPercentage}%` : "—"}</strong><small>Resolved / total complaints</small></article>
             </section>
-            <section className="rl-dashboard-charts" aria-label="Complaint analytics">
-              <article className="rl-card">
-                <div className="rl-card-heading"><div><span className="rl-eyebrow">CURRENT WORKLOAD</span><h2>Complaints by status</h2></div></div>
+            <section className="rl-dashboard-charts rl-overview-charts" aria-label="Complaint analytics">
+              <article className="rl-card rl-chart-card rl-chart-status">
+                <div className="rl-card-heading"><div><span className="rl-eyebrow">CURRENT WORKLOAD</span><h2>Complaints by status</h2></div><span className="rl-chart-period">LIVE TOTAL</span></div>
                 {!dashboard || dashboard.summary.total === 0
                   ? <p className="rl-chart-empty">{loading ? "Loading complaint data…" : dashboard ? "No complaints to chart yet." : "Analytics are unavailable."}</p>
-                  : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
+                  : <div className="rl-chart rl-donut-chart"><ResponsiveContainer width="100%" height={280}>
                       <PieChart>
-                        <Pie data={chartStatuses} dataKey="count" nameKey="status" innerRadius={62} outerRadius={91} paddingAngle={2}>
+                        <Pie data={chartStatuses} dataKey="count" nameKey="status" innerRadius={70} outerRadius={96} paddingAngle={3} stroke="none">
                           {chartStatuses.map((entry) => <Cell key={entry.status} fill={statusColors[entry.status]} />)}
                         </Pie>
-                        <Tooltip />
-                        <Legend verticalAlign="bottom" height={54} />
+                        <Tooltip contentStyle={{ background: "var(--aura-surface-secondary)", border: "1px solid var(--aura-border)", borderRadius: 12, color: "var(--aura-mist)" }} />
+                        <Legend verticalAlign="bottom" height={54} iconType="circle" />
                       </PieChart>
-                    </ResponsiveContainer></div>}
+                    </ResponsiveContainer><div className="rl-donut-center" aria-label={`${dashboard.summary.total} total complaints`}><strong>{dashboard.summary.total}</strong><span>total reports</span></div></div>}
               </article>
-              <article className="rl-card">
-                <div className="rl-card-heading"><div><span className="rl-eyebrow">LAST 12 MONTHS</span><h2>Reported vs resolved</h2></div></div>
+              <article className="rl-card rl-chart-card rl-chart-monthly">
+                <div className="rl-card-heading"><div><span className="rl-eyebrow">REPORTING PULSE</span><h2>Reported vs resolved</h2></div><span className="rl-chart-period">LAST 12 MONTHS</span></div>
                 {!dashboard || dashboard.monthly.every((item) => item.reported === 0 && item.resolved === 0)
                   ? <p className="rl-chart-empty">{loading ? "Loading monthly data…" : dashboard ? "No monthly complaint history yet." : "Analytics are unavailable."}</p>
                   : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
                       <LineChart data={dashboard.monthly} margin={{ top: 8, right: 12, bottom: 4, left: -18 }}>
                         <CartesianGrid stroke="var(--aura-border)" strokeDasharray="3 3" />
-                        <XAxis dataKey="month" tickFormatter={formatMonth} minTickGap={22} />
-                        <YAxis allowDecimals={false} />
-                        <Tooltip labelFormatter={(value) => formatMonth(String(value))} />
-                        <Legend />
+                        <XAxis dataKey="month" tickFormatter={formatMonth} minTickGap={22} tick={{ fill: "var(--aura-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
+                        <YAxis allowDecimals={false} tick={{ fill: "var(--aura-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
+                        <Tooltip labelFormatter={(value) => formatMonth(String(value))} contentStyle={{ background: "var(--aura-surface-secondary)", border: "1px solid var(--aura-border)", borderRadius: 12, color: "var(--aura-mist)" }} />
+                        <Legend iconType="circle" />
                         <Line type="monotone" dataKey="reported" name="Reported" stroke="var(--aura-warning)" strokeWidth={2.5} dot={false} />
                         <Line type="monotone" dataKey="resolved" name="Resolved" stroke="var(--aura-accent)" strokeWidth={2.5} dot={false} />
                       </LineChart>
                     </ResponsiveContainer></div>}
               </article>
-              <article className="rl-card">
+              <article className="rl-card rl-chart-card">
                 <div className="rl-card-heading"><div><span className="rl-eyebrow">ISSUE MIX</span><h2>Complaints by category</h2></div></div>
                 {!dashboard?.categoryBreakdown.length
                   ? <p className="rl-chart-empty">{loading ? "Loading categories…" : dashboard ? "No categorized complaints yet." : "Analytics are unavailable."}</p>
                   : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
                       <BarChart data={dashboard.categoryBreakdown} margin={{ top: 8, right: 12, bottom: 46, left: -18 }}>
                         <CartesianGrid stroke="var(--aura-border)" strokeDasharray="3 3" />
-                        <XAxis dataKey="category" interval={0} angle={-24} textAnchor="end" height={62} />
-                        <YAxis allowDecimals={false} />
-                        <Tooltip />
+                        <XAxis dataKey="category" interval={0} angle={-24} textAnchor="end" height={62} tick={{ fill: "var(--aura-muted)", fontSize: 10 }} axisLine={false} tickLine={false} />
+                        <YAxis allowDecimals={false} tick={{ fill: "var(--aura-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
+                        <Tooltip contentStyle={{ background: "var(--aura-surface-secondary)", border: "1px solid var(--aura-border)", borderRadius: 12, color: "var(--aura-mist)" }} />
                         <Bar dataKey="count" name="Complaints" fill="var(--aura-accent)" radius={[5, 5, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer></div>}
               </article>
-              <article className="rl-card">
+              <article className="rl-card rl-chart-card">
                 <div className="rl-card-heading"><div><span className="rl-eyebrow">RESOLVED RECORDS</span><h2>Average resolution time</h2></div></div>
                 {!dashboard?.resolutionByCategory.length
                   ? <p className="rl-chart-empty">{loading ? "Loading resolution times…" : dashboard ? "No verified or closed repairs to measure yet." : "Analytics are unavailable."}</p>
                   : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
                       <BarChart data={dashboard.resolutionByCategory} layout="vertical" margin={{ top: 8, right: 24, bottom: 8, left: 12 }}>
                         <CartesianGrid stroke="var(--aura-border)" strokeDasharray="3 3" />
-                        <XAxis type="number" tickFormatter={(value) => `${value}d`} />
-                        <YAxis type="category" dataKey="category" width={112} />
-                        <Tooltip formatter={(value) => [`${value} days`, "Average resolution"]} />
+                        <XAxis type="number" tickFormatter={(value) => `${value}d`} tick={{ fill: "var(--aura-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
+                        <YAxis type="category" dataKey="category" width={112} tick={{ fill: "var(--aura-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
+                        <Tooltip formatter={(value) => [`${value} days`, "Average resolution"]} contentStyle={{ background: "var(--aura-surface-secondary)", border: "1px solid var(--aura-border)", borderRadius: 12, color: "var(--aura-mist)" }} />
                         <Bar dataKey="averageDays" name="Average days" fill="var(--aura-info)" radius={[0, 5, 5, 0]} />
                       </BarChart>
                     </ResponsiveContainer></div>}
               </article>
-              <article className="rl-card">
+              <article className="rl-card rl-chart-card">
                 <div className="rl-card-heading"><div><span className="rl-eyebrow">REPEAT ASSETS</span><h2>Recurring complaints over time</h2></div></div>
                 {!dashboard || dashboard.recurringTrend.every((item) => item.count === 0)
                   ? <p className="rl-chart-empty">{loading ? "Loading recurrence history…" : dashboard ? "No repeat reports for registered assets yet." : "Analytics are unavailable."}</p>
                   : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
                       <LineChart data={dashboard.recurringTrend} margin={{ top: 8, right: 12, bottom: 4, left: -18 }}>
                         <CartesianGrid stroke="var(--aura-border)" strokeDasharray="3 3" />
-                        <XAxis dataKey="month" tickFormatter={formatMonth} minTickGap={22} />
-                        <YAxis allowDecimals={false} />
-                        <Tooltip labelFormatter={(value) => formatMonth(String(value))} />
+                        <XAxis dataKey="month" tickFormatter={formatMonth} minTickGap={22} tick={{ fill: "var(--aura-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
+                        <YAxis allowDecimals={false} tick={{ fill: "var(--aura-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
+                        <Tooltip labelFormatter={(value) => formatMonth(String(value))} contentStyle={{ background: "var(--aura-surface-secondary)", border: "1px solid var(--aura-border)", borderRadius: 12, color: "var(--aura-mist)" }} />
                         <Line type="monotone" dataKey="count" name="Reports on repeat assets" stroke="var(--aura-danger)" strokeWidth={2.5} activeDot={{ r: 5 }} />
                       </LineChart>
                     </ResponsiveContainer></div>}
               </article>
             </section>
-            <section className="rl-content-grid">
-              <Card>
+            <section className="rl-content-grid rl-overview-lower">
+              <Card className="rl-recent-card">
                 <div className="rl-card-heading"><div><span className="rl-eyebrow">LATEST REPORTS</span><h2>Recent complaints</h2></div>
                   <button type="button" className="rl-link-button" onClick={() => setTab(user?.role === "worker" ? "assignments" : "complaints")}>View records →</button>
                 </div>
@@ -710,7 +711,7 @@ export default function Dashboard() {
         )}
 
         {(tab === "complaints" || tab === "assignments") && (
-          <div className="rl-page">
+          <div className="rl-page rl-records-page">
             <section className="rl-card">
               <div className="rl-card-heading"><div><span className="rl-eyebrow">{tab === "assignments" ? "WORKER QUEUE" : "TRACKING"}</span><h2>{tab === "assignments" ? "Assigned complaints" : user?.role === "admin" ? "All complaints" : "My complaints"}</h2></div>
                 <span className="rl-result-count">{visibleComplaints.length} records</span>
@@ -740,7 +741,7 @@ export default function Dashboard() {
         )}
 
         {tab === "details" && (
-          <div className="rl-page">
+          <div className="rl-page rl-detail-page">
             <button className="rl-back-button" type="button" onClick={() => setTab(user?.role === "worker" ? "assignments" : "complaints")}>← Back to complaints</button>
             {!selectedComplaint ? <section className="rl-card"><p className="rl-empty">That complaint is not available in your authorized records.</p></section> : (
               <section className="rl-detail-grid">
@@ -801,7 +802,7 @@ export default function Dashboard() {
         )}
 
         {tab === "report" && user?.role === "citizen" && (
-          <div className="rl-page"><section className="rl-card rl-form-card">
+          <div className="rl-page rl-report-page"><section className="rl-card rl-form-card">
             <span className="rl-eyebrow">CITIZEN REPORT</span><h2>Report an infrastructure problem</h2>
             <form className="rl-form" noValidate onSubmit={reportProblem}>
               <label>Problem title<input name="title" maxLength={120} required /></label>
@@ -820,7 +821,7 @@ export default function Dashboard() {
         )}
 
         {tab === "scan" && user?.role === "citizen" && (
-          <div className="rl-page">
+          <div className="rl-page rl-scan-page">
             <section className="rl-welcome"><div><span className="rl-eyebrow">ASSET REPORTING</span><h2>Scan & report</h2><p>Scan an asset QR code or enter its printed ID to prefill a report.</p></div></section>
             <section className="rl-card rl-scan-card">
               <form className="rl-asset-lookup" onSubmit={(event) => void findAsset(event)}>
@@ -836,7 +837,7 @@ export default function Dashboard() {
         )}
 
         {tab === "assets" && (
-          <div className="rl-page">
+          <div className="rl-page rl-assets-page">
             {user?.role === "admin" && <section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">ADMINISTRATION</span><h2>{editingAsset ? "Update asset" : "Register infrastructure asset"}</h2></div></div>
               <form key={editingAsset?._id ?? "new-asset"} className="rl-form" onSubmit={createAsset}>
                 <label>Name<input name="name" maxLength={120} defaultValue={editingAsset?.name ?? ""} required /></label><label>Unique asset ID<input name="assetId" maxLength={50} defaultValue={editingAsset?.assetId ?? ""} required /></label>
@@ -869,7 +870,7 @@ export default function Dashboard() {
         )}
 
         {tab === "heatmap" && (
-          <div className="rl-page">
+          <div className="rl-page rl-heatmap-page">
             <PageHeader
               eyebrow="CIVIC INTELLIGENCE"
               title="Problem heatmap"
@@ -958,7 +959,7 @@ export default function Dashboard() {
         )}
 
         {tab === "impact" && user?.role === "citizen" && (
-          <div className="rl-page"><section className="rl-welcome"><div><span className="rl-eyebrow">COMMUNITY TRANSPARENCY</span><h2>Community impact</h2><p>Aggregate counts from RepairLoop records. No resident details are shown.</p></div></section>
+          <div className="rl-page rl-impact-page"><section className="rl-welcome"><div><span className="rl-eyebrow">COMMUNITY TRANSPARENCY</span><h2>Community impact</h2><p>Aggregate counts from RepairLoop records. No resident details are shown.</p></div></section>
             <section className="rl-stat-grid"><article><span>Community reports</span><strong>{impact?.totalComplaints ?? "—"}</strong><small>All recorded complaints</small></article><article><span>Active assets</span><strong>{impact?.activeAssets ?? "—"}</strong><small>In the asset registry</small></article><article><span>Verified repairs</span><strong>{impact?.statusCounts?.Verified ?? "—"}</strong><small>Citizen-confirmed</small></article><article><span>Awaiting verification</span><strong>{impact?.statusCounts?.["Awaiting Verification"] ?? "—"}</strong><small>Repair submitted</small></article></section>
             <section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">REPORTED ISSUES</span><h2>Category distribution</h2></div></div>
               {!impact ? <p className="rl-empty">{loading ? "Loading community data…" : "Community analytics are unavailable."}</p> : impact.categories.length === 0 ? <p className="rl-empty">There are no recorded reports to chart yet.</p> : <div className="rl-category-chart">{impact.categories.map((entry: any) => <div key={entry.category}><span>{entry.category}</span><div><i style={{ width: `${Math.max(3, entry.count / maxCategoryCount * 100)}%` }} /></div><strong>{entry.count}</strong></div>)}</div>}
@@ -970,13 +971,13 @@ export default function Dashboard() {
                   ? <p className="rl-chart-empty">No monthly community history yet.</p>
                   : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
                       <LineChart data={impact.monthly} margin={{ top: 8, right: 12, bottom: 4, left: -18 }}>
-                        <CartesianGrid stroke="#e9eee9" strokeDasharray="3 3" />
-                        <XAxis dataKey="month" tickFormatter={formatMonth} minTickGap={22} />
-                        <YAxis allowDecimals={false} />
-                        <Tooltip labelFormatter={(value) => formatMonth(String(value))} />
-                        <Legend />
-                        <Line type="monotone" dataKey="reported" name="Reported" stroke="#d7a43e" strokeWidth={2.5} dot={false} />
-                        <Line type="monotone" dataKey="resolved" name="Verified or closed" stroke="#3d9363" strokeWidth={2.5} dot={false} />
+                        <CartesianGrid stroke="var(--aura-border)" strokeDasharray="3 3" />
+                        <XAxis dataKey="month" tickFormatter={formatMonth} minTickGap={22} tick={{ fill: "var(--aura-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
+                        <YAxis allowDecimals={false} tick={{ fill: "var(--aura-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
+                        <Tooltip labelFormatter={(value) => formatMonth(String(value))} contentStyle={{ background: "var(--aura-surface-secondary)", border: "1px solid var(--aura-border)", borderRadius: 12, color: "var(--aura-mist)" }} />
+                        <Legend iconType="circle" />
+                        <Line type="monotone" dataKey="reported" name="Reported" stroke="var(--aura-warning)" strokeWidth={2.5} dot={false} />
+                        <Line type="monotone" dataKey="resolved" name="Verified or closed" stroke="var(--aura-accent)" strokeWidth={2.5} dot={false} />
                       </LineChart>
                     </ResponsiveContainer></div>}
             </section>
@@ -984,13 +985,13 @@ export default function Dashboard() {
         )}
 
         {tab === "notifications" && (
-          <div className="rl-page"><section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">COMPLAINT ACTIVITY</span><h2>Notifications & updates</h2></div><span className="rl-result-count">{notifications.length} updates</span></div>
+          <div className="rl-page rl-notifications-page"><section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">COMPLAINT ACTIVITY</span><h2>Notifications & updates</h2></div><span className="rl-result-count">{notifications.length} updates</span></div>
             {notifications.length === 0 ? <p className="rl-empty">No complaint updates are available for this account yet.</p> : <ol className="rl-notification-list">{notifications.map((item) => <li key={item.id}><span className="rl-activity-dot" /><div><strong>{item.status}</strong><p>{item.message || `Complaint status changed to ${item.status}.`}</p><button className="rl-link-button" type="button" onClick={() => { setSelectedComplaintId(String(item.complaintId)); setTab("details"); }}>{item.complaintTitle} · View details →</button></div><time>{new Date(item.createdAt).toLocaleString()}</time></li>)}</ol>}
           </section></div>
         )}
 
         {tab === "profile" && user && (
-          <div className="rl-page"><section className="rl-card rl-form-card"><span className="rl-eyebrow">ACCOUNT SETTINGS</span><h2>Profile management</h2>
+          <div className="rl-page rl-profile-page"><section className="rl-card rl-form-card"><span className="rl-eyebrow">ACCOUNT SETTINGS</span><h2>Profile management</h2>
             <form className="rl-form" onSubmit={(event) => void saveProfile(event)}>
               <label>Full name<input name="name" type="text" maxLength={100} defaultValue={user.name} required /></label>
               <label>Email address<input name="email" type="email" maxLength={254} defaultValue={user.email} required /></label>
@@ -1002,7 +1003,7 @@ export default function Dashboard() {
         )}
 
         {tab === "users" && user?.role === "admin" && (
-          <div className="rl-page"><section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">ACCESS CONTROL</span><h2>User and role management</h2></div></div>
+          <div className="rl-page rl-users-page"><section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">ACCESS CONTROL</span><h2>User and role management</h2></div></div>
             <div className="rl-table-wrap"><table className="rl-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody>
               {users.map((account) => <tr key={account.id}><td>{account.name}</td><td>{account.email}</td><td><select value={account.role} disabled={busy} onChange={(event) => void changeRole(account.id, event.target.value as "citizen" | "worker" | "admin")}><option value="citizen">Citizen</option><option value="worker">Maintenance worker</option><option value="admin">Administrator</option></select></td></tr>)}
               {users.length === 0 && <tr><td colSpan={3} className="rl-empty-cell">No users found.</td></tr>}
@@ -1011,7 +1012,7 @@ export default function Dashboard() {
         )}
 
         {tab === "analytics" && user?.role === "admin" && (
-          <div className="rl-page"><section className="rl-stat-grid"><article><span>Total complaints</span><strong>{summary?.totalComplaints ?? 0}</strong></article><article><span>Registered users</span><strong>{users.length}</strong></article><article><span>Active assets</span><strong>{assets.filter((asset) => asset.active).length}</strong></article><article><span>Recurring asset records</span><strong>{recurring.length}</strong></article></section>
+          <div className="rl-page rl-analytics-page"><section className="rl-stat-grid"><article><span>Total complaints</span><strong>{summary?.totalComplaints ?? 0}</strong></article><article><span>Registered users</span><strong>{users.length}</strong></article><article><span>Active assets</span><strong>{assets.filter((asset) => asset.active).length}</strong></article><article><span>Recurring asset records</span><strong>{recurring.length}</strong></article></section>
             <section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">DATABASE AGGREGATES</span><h2>Recurring infrastructure problems</h2></div></div>
               {recurring.length === 0 ? <p className="rl-empty">No recurring complaint history is recorded.</p> : <div className="rl-asset-grid">{recurring.map((item) => <article key={item.assetId}><span className="rl-eyebrow">{item.assetId}</span><h3>{item.complaintCount} complaints</h3><p>{item.reopenedCount} reopened · {item.failedVerifications} failed verifications</p><small>{item.categories.map((entry: any) => `${entry.category} (${entry.count})`).join(", ")}</small><p className="rl-recurring-reason"><strong>Why flagged:</strong> {item.reason}</p><p className="rl-recurring-reason"><strong>Suggested action:</strong> {item.recommendation}</p></article>)}</div>}
             </section>

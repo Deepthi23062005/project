@@ -106,7 +106,7 @@ export default function Auth() {
       <section className="auth-intro" aria-label="About RepairLoop">
         <span className="auth-brand-mark" aria-hidden="true">RL</span>
         <p className="auth-kicker">REPAIRLOOP</p>
-        <h1>Report it.<br />Repair it. Verify it.</h1>
+        <h1>Report.<br />Repair.<br />Verify.<br />Prevent.</h1>
         <p>Join a community-powered system for transparent infrastructure repair and accountability.</p>
         <div className="auth-feature-list" aria-label="Account features">
           <span>Secure sign in</span>
