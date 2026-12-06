@@ -1,6 +1,6 @@
-# VV Login
+# RepairLoop
 
-VV Login is a login, signup, and profile dashboard app with a React frontend and a separate Express/MongoDB API.
+RepairLoop is a community infrastructure reporting, maintenance, verification, and accountability app built on the existing React/Express/MongoDB login project.
 
 ## Project layout
 
@@ -38,6 +38,8 @@ vv-login/
    SESSION_SECRET=use-a-random-secret-at-least-32-characters-long
    FRONTEND_URL=http://localhost:5173
    BACKEND_URL=http://localhost:3000
+   INITIAL_ADMIN_EMAIL=
+   INITIAL_ADMIN_PASSWORD=
    ```
 
    Keep the `.env` file private. The backend reads `backend/.env` first, then the root `.env`.
@@ -63,3 +65,11 @@ vv-login/
 - `bun run --filter @vv-login/backend start` — start the API without watch mode
 
 For production, build the frontend and serve its `frontend/dist` files from a static host or reverse proxy `/api` requests to the backend.
+
+## RepairLoop roles and initial admin
+
+New signups are always citizens. To securely bootstrap an administrator, set `INITIAL_ADMIN_EMAIL` and a `INITIAL_ADMIN_PASSWORD` of at least 12 characters before starting the backend. The initial setup creates or promotes that account once. Remove these variables after bootstrap. Only an authenticated administrator can change other users' roles.
+
+## Photograph storage
+
+Complaint and repair photographs are validated as JPEG, PNG, or WebP and stored locally under `backend/uploads/` during development. This directory is excluded from Git so user-uploaded photographs are not accidentally committed. Production deployments should replace local disk storage with object storage such as S3 or Azure Blob Storage and persist public URLs in the complaint records.

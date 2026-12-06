@@ -12,7 +12,7 @@ export interface IUser {
   email: string;
   dept: string;
   password: string; // this is the HASH, never the real password
-  role: "user" | "admin";
+  role: "citizen" | "worker" | "admin";
   createdAt: Date;
   updatedAt: Date;
 }
@@ -41,8 +41,8 @@ const userSchema = new Schema<IUser>(
     },
     role: {
       type: String,
-      enum: ["user", "admin"],
-      default: "user",
+      enum: ["citizen", "worker", "admin"],
+      default: "citizen",
       required: true,
     },
     password: {

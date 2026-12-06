@@ -215,6 +215,7 @@ router.post(
           name: user.name,
           email: user.email,
           dept: user.dept,
+          role: "citizen",
           isAdmin: false,
         },
       });
@@ -271,6 +272,7 @@ router.post(
           name: user.name,
           email: user.email,
           dept: user.dept,
+          role: user.role,
           isAdmin: user.role === "admin",
         },
       });
@@ -309,6 +311,7 @@ router.get("/profile", requireAuthenticated, async (req, res: Response<ApiRespon
         name: user.name,
         email: user.email,
         dept: user.dept,
+        role: user.role,
         isAdmin: user.role === "admin",
       },
     });
@@ -379,6 +382,7 @@ router.patch(
           name: updatedUser.name,
           email: updatedUser.email,
           dept: updatedUser.dept,
+          role: updatedUser.role,
           isAdmin: updatedUser.role === "admin",
         },
       });
@@ -440,6 +444,7 @@ router.get("/users", requireAdmin, async (_req, res: Response<ApiResponse>) => {
         name: user.name,
         email: user.email,
         dept: user.dept,
+        role: user.role,
         isAdmin: user.role === "admin",
       })),
     });
@@ -448,6 +453,52 @@ router.get("/users", requireAdmin, async (_req, res: Response<ApiResponse>) => {
     res.status(500).json({ message: "Could not load accounts. Please try again." });
   }
 });
+
+router.patch(
+  "/users/:id/role",
+  requireAdmin,
+  async (req: Request<{ id: string }, ApiResponse, { role?: unknown }>, res: Response<ApiResponse>) => {
+    if (!isTrustedFrontendOrigin(req.get("origin"))) {
+      res.status(403).json({ message: "The request origin could not be verified." });
+      return;
+    }
+    const { id } = req.params;
+    if (!/^[0-9a-fA-F]{24}$/.test(id)) {
+      res.status(400).json({ message: "Invalid account ID." });
+      return;
+    }
+    if (req.body.role !== "citizen" && req.body.role !== "worker" && req.body.role !== "admin") {
+      res.status(400).json({ message: "Role must be citizen, worker, or admin." });
+      return;
+    }
+
+    try {
+      const user = await User.findByIdAndUpdate(
+        id,
+        { $set: { role: req.body.role } },
+        { new: true, runValidators: true }
+      ).select("_id name email dept role").exec();
+      if (!user) {
+        res.status(404).json({ message: "That account no longer exists." });
+        return;
+      }
+      res.json({
+        message: "Account role updated.",
+        user: {
+          id: user._id.toString(),
+          name: user.name,
+          email: user.email,
+          dept: user.dept,
+          role: user.role,
+          isAdmin: user.role === "admin",
+        },
+      });
+    } catch (err) {
+      console.error("Update role error:", err);
+      res.status(500).json({ message: "Could not update the account role." });
+    }
+  }
+);
 
 router.delete(
   "/users/:id",

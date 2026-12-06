@@ -11,7 +11,8 @@ export interface PublicUser {
   name: string;
   email: string;
   dept: string;
-  isAdmin: boolean;
+  role: "citizen" | "worker" | "admin";
+  isAdmin?: boolean;
 }
 
 // What the browser sends to POST /api/signup
@@ -34,9 +35,35 @@ export interface ProfileUpdateBody {
   dept: string;
 }
 
+export interface DashboardAnalytics {
+  summary: {
+    total: number;
+    resolved: number;
+    pending: number;
+    inProgress: number;
+    overdue: number;
+    resolutionPercentage: number;
+  };
+  statusBreakdown: Array<{ status: string; count: number }>;
+  monthly: Array<{ month: string; reported: number; resolved: number }>;
+  categoryBreakdown: Array<{ category: string; count: number }>;
+  resolutionByCategory: Array<{ category: string; averageDays: number; count: number }>;
+  recurringTrend: Array<{ month: string; count: number }>;
+}
+
 // API replies include a message and may include a user or user list
 export interface ApiResponse {
   message: string;
   user?: PublicUser; // "?" means this field is optional
   users?: PublicUser[];
+  asset?: any;
+  assets?: any[];
+  complaint?: any;
+  complaints?: any[];
+  possibleDuplicates?: any[];
+  recurring?: any[];
+  summary?: any;
+  notifications?: any[];
+  impact?: any;
+  dashboard?: DashboardAnalytics;
 }

@@ -6,7 +6,7 @@ import "./style.css";
 
 const isDashboard = /^\/dashboard\/?$/.test(window.location.pathname);
 document.body.classList.toggle("dashboard-page", isDashboard);
-document.title = isDashboard ? "VV Login - Dashboard" : "VV Login";
+document.title = isDashboard ? "RepairLoop - Dashboard" : "RepairLoop";
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>{isDashboard ? <Dashboard /> : <Auth />}</React.StrictMode>

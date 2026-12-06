@@ -1,124 +1,144 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import type { ApiResponse, PublicUser } from "../../shared/types";
+import { useEffect, useState, type FormEvent } from "react";
+import { QRCodeSVG } from "qrcode.react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import type { ApiResponse, DashboardAnalytics, PublicUser } from "../../shared/types";
 import { ApiRequestError, apiRequest, jsonRequest } from "./api";
 
-type DashboardResponse = ApiResponse;
+const statuses = ["Submitted", "Assigned", "In Progress", "Awaiting Verification", "Verified", "Reopened", "Closed"];
 
 export default function Dashboard() {
+  const scannedAssetId = new URLSearchParams(window.location.search).get("assetId") ?? "";
   const [user, setUser] = useState<PublicUser | null>(null);
-  const [accounts, setAccounts] = useState<PublicUser[]>([]);
+  const [complaints, setComplaints] = useState<any[]>([]);
+  const [assets, setAssets] = useState<any[]>([]);
+  const [editingAsset, setEditingAsset] = useState<any | null>(null);
+  const [users, setUsers] = useState<PublicUser[]>([]);
+  const [recurring, setRecurring] = useState<any[]>([]);
+  const [summary, setSummary] = useState<any>(null);
+  const [dashboard, setDashboard] = useState<DashboardAnalytics | null>(null);
+  const [impact, setImpact] = useState<any>(null);
+  const [notifications, setNotifications] = useState<any[]>([]);
   const [message, setMessage] = useState("");
-  const [messageSuccess, setMessageSuccess] = useState(false);
-  const [accountQuery, setAccountQuery] = useState("");
-  const [theme, setTheme] = useState<"light" | "dark">(
-    localStorage.getItem("vvTheme") === "dark" ? "dark" : "light"
-  );
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [editMessage, setEditMessage] = useState("");
-  const [logoutMessage, setLogoutMessage] = useState("");
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [busyAction, setBusyAction] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const editDialog = useRef<HTMLDialogElement>(null);
-  const logoutDialog = useRef<HTMLDialogElement>(null);
-  const deleteDialog = useRef<HTMLDialogElement>(null);
-  const profileMenu = useRef<HTMLDivElement>(null);
+  const [success, setSuccess] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [tab, setTab] = useState(scannedAssetId ? "scan" : "overview");
+  const [reportAssetId, setReportAssetId] = useState(scannedAssetId);
+  const [reportCategory, setReportCategory] = useState("");
+  const [reportLocation, setReportLocation] = useState("");
+  const [assetLookup, setAssetLookup] = useState(scannedAssetId);
+  const [complaintSearch, setComplaintSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [selectedComplaintId, setSelectedComplaintId] = useState("");
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem("vvTheme", theme);
-  }, [theme]);
+  async function loadAll() {
+    const profile = await apiRequest<ApiResponse>("/api/profile");
+    if (!profile.user) throw new Error("Invalid profile response.");
+    setUser(profile.user);
 
-  useEffect(() => {
-    function closeMenu(event: MouseEvent) {
-      if (event.target instanceof Node && !profileMenu.current?.contains(event.target)) {
-        setMenuOpen(false);
-      }
+    const [complaintData, assetData, notificationData, impactData, dashboardData] = await Promise.all([
+      apiRequest<ApiResponse>("/api/complaints"),
+      apiRequest<ApiResponse>("/api/assets"),
+      apiRequest<ApiResponse>("/api/notifications"),
+      apiRequest<ApiResponse>("/api/community/impact"),
+      apiRequest<ApiResponse>("/api/analytics/dashboard"),
+    ]);
+    if (!dashboardData.dashboard) throw new Error("The server returned invalid dashboard analytics.");
+    setComplaints(complaintData.complaints ?? []);
+    setAssets(assetData.assets ?? []);
+    setNotifications(notificationData.notifications ?? []);
+    setImpact(impactData.impact ?? null);
+    setDashboard(dashboardData.dashboard);
+
+    if (profile.user.role === "citizen" && scannedAssetId) {
+      const assetData = await apiRequest<ApiResponse>(`/api/assets/${encodeURIComponent(scannedAssetId)}`);
+      if (!assetData.asset) throw new Error("The scanned asset was not found or is inactive.");
+      setReportAssetId(assetData.asset.assetId);
+      setAssetLookup(assetData.asset.assetId);
+      setReportCategory(assetData.asset.category);
+      setReportLocation(assetData.asset.location);
+      setTab("report");
+    } else if (scannedAssetId) {
+      setTab("overview");
     }
-    function closeMenuOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") setMenuOpen(false);
+
+    if (profile.user.role === "admin") {
+      const [userData, analytics] = await Promise.all([
+        apiRequest<ApiResponse>("/api/users"),
+        apiRequest<ApiResponse>("/api/analytics/recurring"),
+      ]);
+      setUsers(userData.users ?? []);
+      setRecurring(analytics.recurring ?? []);
+      setSummary(analytics.summary ?? null);
     }
-    document.addEventListener("click", closeMenu);
-    document.addEventListener("keydown", closeMenuOnEscape);
-    return () => {
-      document.removeEventListener("click", closeMenu);
-      document.removeEventListener("keydown", closeMenuOnEscape);
-    };
-  }, []);
+  }
 
   useEffect(() => {
     let active = true;
-
-    async function loadProfile() {
-      try {
-        const result = await apiRequest<DashboardResponse>("/api/profile");
-        if (!result.user) throw new Error("The server returned an invalid profile.");
-        if (!active) return;
-        setUser(result.user);
-        localStorage.setItem("vvUser", JSON.stringify(result.user));
-        if (result.user.isAdmin) await loadAccounts(() => active);
-      } catch (error) {
-        if (!active) return;
-        if (error instanceof ApiRequestError && error.status === 401) {
-          localStorage.removeItem("vvUser");
-          window.location.assign("/");
-          return;
-        }
-        showMessage(error instanceof Error ? error.message : "Could not load your profile.", false);
+    void loadAll().catch((error) => {
+      if (!active) return;
+      if (error instanceof ApiRequestError && error.status === 401) {
+        localStorage.removeItem("vvUser");
+        window.location.assign(scannedAssetId ? `/?assetId=${encodeURIComponent(scannedAssetId)}` : "/");
+        return;
       }
-    }
-
-    void loadProfile();
-    return () => {
-      active = false;
-    };
+      setMessage(error instanceof Error ? error.message : "Could not load the dashboard.");
+      setSuccess(false);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
   }, []);
 
-  useEffect(() => {
-    const dialogs = [editDialog.current, logoutDialog.current, deleteDialog.current];
-    return () => {
-      for (const dialog of dialogs) {
-        if (dialog?.open) dialog.close();
-      }
-    };
-  }, []);
-
-  const filteredAccounts = useMemo(() => {
-    const query = accountQuery.trim().toLowerCase();
-    return accounts.filter((account) =>
-      [account.name, account.email, account.dept].some((value) =>
-        value.toLowerCase().includes(query)
-      )
-    );
-  }, [accounts, accountQuery]);
-
-  function showMessage(text: string, success: boolean) {
+  function notify(text: string, ok = true) {
     setMessage(text);
-    setMessageSuccess(success);
+    setSuccess(ok);
   }
 
-  async function loadAccounts(isActive: () => boolean = () => true): Promise<void> {
-    const result = await apiRequest<DashboardResponse>("/api/users");
-    if (!result.users) throw new Error("The server returned an invalid account list.");
-    if (isActive()) setAccounts(result.users);
+  async function logout() {
+    try {
+      await apiRequest<ApiResponse>("/api/logout", jsonRequest("POST"));
+      localStorage.removeItem("vvUser");
+      window.location.assign("/");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not log out. Please try again.", false);
+    }
   }
 
-  function openEditProfile() {
-    setMenuOpen(false);
-    setEditMessage("");
-    editDialog.current?.showModal();
+  async function deleteAccount() {
+    if (!window.confirm("Permanently delete your RepairLoop account?")) return;
+    try {
+      await apiRequest<ApiResponse>("/api/delete-account", jsonRequest("DELETE"));
+      localStorage.removeItem("vvUser");
+      window.location.assign("/?accountDeleted=1");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not delete your account.", false);
+    }
   }
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!user) return;
-    setSavingProfile(true);
-    setEditMessage("");
     const form = event.currentTarget;
     const values = new FormData(form);
-
+    setProfileBusy(true);
     try {
-      const result = await apiRequest<DashboardResponse>(
+      const result = await apiRequest<ApiResponse>(
         "/api/profile",
         jsonRequest("PATCH", {
           name: String(values.get("name") ?? ""),
@@ -128,260 +148,685 @@ export default function Dashboard() {
       );
       if (!result.user) throw new Error("The server returned an invalid profile.");
       setUser(result.user);
-      localStorage.setItem("vvUser", JSON.stringify(result.user));
-      editDialog.current?.close();
-      if (result.user.isAdmin) await loadAccounts();
-      showMessage(result.message, true);
+      notify(result.message, true);
     } catch (error) {
-      const text = error instanceof Error ? error.message : "Could not update your profile.";
-      setEditMessage(text);
+      notify(error instanceof Error ? error.message : "Could not update your profile.", false);
     } finally {
-      setSavingProfile(false);
+      setProfileBusy(false);
     }
   }
 
-  async function logout() {
-    setBusyAction(true);
-    setLogoutMessage("");
-    try {
-      await apiRequest<DashboardResponse>("/api/logout", jsonRequest("POST"));
-      localStorage.removeItem("vvUser");
-      window.location.assign("/");
-    } catch (error) {
-      setLogoutMessage(error instanceof Error ? error.message : "Could not logout. Please try again.");
-    } finally {
-      setBusyAction(false);
-    }
-  }
-
-  async function deleteOwnAccount() {
-    setBusyAction(true);
-    try {
-      await apiRequest<DashboardResponse>("/api/delete-account", jsonRequest("DELETE"));
-      localStorage.removeItem("vvUser");
-      window.location.assign("/?accountDeleted=1");
-    } catch (error) {
-      deleteDialog.current?.close();
-      showMessage(error instanceof Error ? error.message : "Could not delete your account.", false);
-    } finally {
-      setBusyAction(false);
-    }
-  }
-
-  async function deleteAccount(account: PublicUser) {
-    if (!window.confirm("Are you sure you want to delete this account? This action cannot be undone.")) {
+  async function reportProblem(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const requiredFields = [
+      ["title", "problem title"],
+      ["category", "category"],
+      ["location", "location"],
+      ["description", "description"],
+    ] as const;
+    const missingField = requiredFields.find(([name]) => {
+      const value = data.get(name);
+      return typeof value !== "string" || !value.trim();
+    });
+    if (missingField) {
+      notify(`Please enter a ${missingField[1]}.`, false);
       return;
     }
-    setDeletingId(account.id);
+
+    const photograph = data.get("photograph");
+    if (!(photograph instanceof File) || photograph.size === 0) {
+      notify("Please select a problem photograph.", false);
+      return;
+    }
+    if (!["image/jpeg", "image/png", "image/webp"].includes(photograph.type)) {
+      notify("Use a JPEG, PNG, or WebP photograph.", false);
+      return;
+    }
+    if (photograph.size > 5 * 1024 * 1024) {
+      notify("The photograph must be 5 MB or smaller.", false);
+      return;
+    }
+
+    setBusy(true);
     try {
-      const result = await apiRequest<DashboardResponse>(
-        `/api/users/${encodeURIComponent(account.id)}`,
-        jsonRequest("DELETE")
+      const duplicateCheck = await apiRequest<ApiResponse>(
+        "/api/complaints/duplicates",
+        jsonRequest("POST", {
+          title: String(data.get("title") ?? ""),
+          description: String(data.get("description") ?? ""),
+          category: String(data.get("category") ?? ""),
+          location: String(data.get("location") ?? ""),
+          assetId: String(data.get("assetId") ?? ""),
+        })
       );
-      if (account.id === user?.id) {
-        localStorage.removeItem("vvUser");
-        window.location.assign("/");
-        return;
+      const match = duplicateCheck.possibleDuplicates?.[0];
+      if (match) {
+        const supportExisting = window.confirm(
+          `A possible matching report already exists: "${match.title}" at ${match.location} (${match.status}, ${match.supportCount} supports). OK adds your support to that issue; Cancel submits a separate report.`
+        );
+        if (supportExisting) {
+          const supportResult = await apiRequest<ApiResponse>(
+            `/api/complaints/${match._id}/support`,
+            jsonRequest("POST")
+          );
+          notify(supportResult.message, true);
+          form.reset();
+          await loadAll();
+          return;
+        }
       }
-      await loadAccounts();
-      showMessage(result.message, true);
+
+      const response = await fetch("/api/complaints", {
+        method: "POST",
+        credentials: "include",
+        body: data,
+      });
+      const result = await response.json() as ApiResponse;
+      if (!response.ok) throw new Error(result.message || "Could not submit complaint.");
+      notify(result.message, true);
+      form.reset();
+      if (!scannedAssetId) {
+        setReportAssetId("");
+        setReportCategory("");
+        setReportLocation("");
+      }
+      await loadAll();
     } catch (error) {
-      showMessage(error instanceof Error ? error.message : "Could not delete the account.", false);
+      notify(error instanceof Error ? error.message : "Could not submit complaint.", false);
     } finally {
-      setDeletingId(null);
+      setBusy(false);
     }
   }
 
-  const today = new Intl.DateTimeFormat("en", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-  }).format(new Date());
-  const loginTime = new Intl.DateTimeFormat("en", {
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date());
+  async function assignComplaint(complaintId: string, workerId: string) {
+    setBusy(true);
+    try {
+      await apiRequest<ApiResponse>(`/api/complaints/${complaintId}/assign`, jsonRequest("PATCH", { workerId }));
+      notify("Complaint assigned.", true);
+      await loadAll();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not assign complaint.", false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function respondToAssignment(complaintId: string, action: "accept" | "reject") {
+    const reason = action === "reject"
+      ? window.prompt("Why are you unable to take this assignment?")
+      : undefined;
+    if (action === "reject" && (!reason || reason.trim().length < 3)) return;
+    setBusy(true);
+    try {
+      const result = await apiRequest<ApiResponse>(
+        `/api/complaints/${complaintId}/assignment`,
+        jsonRequest("PATCH", { action, reason })
+      );
+      notify(result.message, true);
+      await loadAll();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not update this assignment.", false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveSla(event: FormEvent<HTMLFormElement>, complaintId: string) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    setBusy(true);
+    try {
+      const result = await apiRequest<ApiResponse>(
+        `/api/complaints/${complaintId}/sla`,
+        jsonRequest("PATCH", {
+          priority: String(values.get("priority") ?? ""),
+          deadline: String(values.get("deadline") ?? ""),
+        })
+      );
+      notify(result.message, true);
+      await loadAll();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not update complaint priority or deadline.", false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createAsset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const body: Record<string, unknown> = Object.fromEntries(values.entries());
+    body.active = values.get("active") === "on";
+    const latitude = String(values.get("latitude") ?? "").trim();
+    const longitude = String(values.get("longitude") ?? "").trim();
+    if (Boolean(latitude) !== Boolean(longitude)) {
+      notify("Enter both latitude and longitude, or leave both blank.", false);
+      setBusy(false);
+      return;
+    }
+    if (latitude && longitude) {
+      body.coordinates = { latitude: Number(latitude), longitude: Number(longitude) };
+    } else if (editingAsset) {
+      body.coordinates = null;
+    }
+    delete body.latitude;
+    delete body.longitude;
+    try {
+      const editing = Boolean(editingAsset);
+      const path = editing ? `/api/assets/${encodeURIComponent(editingAsset.assetId)}` : "/api/assets";
+      await apiRequest<ApiResponse>(path, jsonRequest(editing ? "PATCH" : "POST", body));
+      notify(editing ? "Infrastructure asset updated." : "Infrastructure asset registered.", true);
+      form.reset();
+      setEditingAsset(null);
+      await loadAll();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not register asset.", false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateProgress(event: FormEvent<HTMLFormElement>, complaintId: string) {
+    event.preventDefault();
+    setBusy(true);
+    const data = new FormData(event.currentTarget);
+    try {
+      const response = await fetch(`/api/complaints/${complaintId}/progress`, {
+        method: "PATCH",
+        credentials: "include",
+        body: data,
+      });
+      const result = await response.json() as ApiResponse;
+      if (!response.ok) throw new Error(result.message || "Could not update progress.");
+      notify(result.message, true);
+      await loadAll();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not update progress.", false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyComplaint(complaintId: string, successful: boolean) {
+    let reason: string | undefined;
+    if (!successful) {
+      const promptedReason = window.prompt("Explain why the repair remains unresolved:");
+      if (!promptedReason) return;
+      reason = promptedReason;
+    }
+    setBusy(true);
+    try {
+      await apiRequest<ApiResponse>(`/api/complaints/${complaintId}/verify`, jsonRequest("POST", { successful, reason }));
+      notify(successful ? "Repair verified." : "Complaint reopened.", true);
+      await loadAll();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not verify complaint.", false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changeRole(accountId: string, role: "citizen" | "worker" | "admin") {
+    setBusy(true);
+    try {
+      await apiRequest<ApiResponse>(`/api/users/${accountId}/role`, jsonRequest("PATCH", { role }));
+      notify("Account role updated.", true);
+      await loadAll();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not update role.", false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function findAsset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const assetId = assetLookup.trim();
+    if (!assetId) {
+      notify("Enter the asset ID printed beside its QR code.", false);
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await apiRequest<ApiResponse>(`/api/assets/${encodeURIComponent(assetId)}`);
+      if (!result.asset) throw new Error("No active asset matches that ID.");
+      setReportAssetId(result.asset.assetId);
+      setReportCategory(result.asset.category);
+      setReportLocation(result.asset.location);
+      notify("Asset found. Its details are ready for a report.", true);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not find that asset.", false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const navItems = user?.role === "admin"
+    ? [
+        ["overview", "Overview"], ["complaints", "Complaints"], ["assets", "Assets"],
+        ["users", "Users"], ["analytics", "Analytics"], ["notifications", "Notifications"], ["profile", "Profile"],
+      ]
+    : user?.role === "worker"
+      ? [
+          ["overview", "Overview"], ["assignments", "Assigned complaints"],
+          ["notifications", "Notifications"], ["profile", "Profile"],
+        ]
+      : [
+          ["overview", "Overview"], ["complaints", "My complaints"], ["report", "Report issue"],
+          ["scan", "Scan & report"], ["assets", "Assets"], ["impact", "Community impact"],
+          ["notifications", "Notifications"], ["profile", "Profile"],
+        ];
+  const selectedComplaint = complaints.find((item) => item._id === selectedComplaintId);
+  const visibleComplaints = complaints.filter((item) => {
+    const search = complaintSearch.trim().toLowerCase();
+    const matchesSearch = !search || [
+      item._id, item.title, item.category, item.location,
+    ].some((value) => String(value ?? "").toLowerCase().includes(search));
+    return matchesSearch &&
+      (!statusFilter || item.status === statusFilter) &&
+      (!categoryFilter || item.category === categoryFilter);
+  });
+  const pageTitle = tab === "details"
+    ? "Complaint details"
+    : navItems.find(([id]) => id === tab)?.[1] ?? "RepairLoop";
+  const maxCategoryCount = Math.max(1, ...(impact?.categories ?? []).map((item: any) => item.count));
+  const chartStatuses = statuses.map((status) => ({
+    status,
+    count: dashboard?.statusBreakdown.find((item) => item.status === status)?.count ?? 0,
+  }));
+  const statusColors: Record<string, string> = {
+    Submitted: "#d8aa4d",
+    Assigned: "#60a184",
+    "In Progress": "#6d88c2",
+    "Awaiting Verification": "#b18bce",
+    Verified: "#3d9363",
+    Reopened: "#c56d5e",
+    Closed: "#829087",
+  };
+  const formatMonth = (month: string) =>
+    new Date(`${month}-01T00:00:00Z`).toLocaleDateString(undefined, { month: "short", year: "2-digit", timeZone: "UTC" });
 
   return (
-    <div className="dashboard-card">
-      <nav className="dashboard-nav" aria-label="Dashboard navigation">
-        <h1 className="dashboard-brand">
-          <span className="brand-mark" aria-hidden="true">v<span>.</span></span>
-          <span className="brand-wordmark">vv<span>space</span></span>
-        </h1>
-        <div className="dashboard-nav-context">
-          <span>Workspace</span><span className="nav-context-divider">/</span><strong>Overview</strong>
+    <div className="rl-layout">
+      <aside className="rl-sidebar">
+        <a className="rl-brand" href="/dashboard" aria-label="RepairLoop overview">
+          <span>RL</span><div><strong>RepairLoop</strong><small>Report. Repair. Verify.</small></div>
+        </a>
+        <p className="rl-nav-caption">WORKSPACE</p>
+        <nav className="rl-sidebar-nav" aria-label={`${user?.role ?? "Citizen"} dashboard`}>
+          {navItems.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={(tab === id || (tab === "details" && id === "complaints")) ? "active" : ""}
+              aria-current={tab === id ? "page" : undefined}
+              onClick={() => setTab(id)}
+            >
+              <span className="rl-nav-icon" aria-hidden="true">{label.charAt(0)}</span>
+              <span>{label}</span>
+              {id === "notifications" && notifications.length > 0 && <small>{notifications.length}</small>}
+            </button>
+          ))}
+        </nav>
+        <div className="rl-sidebar-user">
+          <div className="rl-avatar">{user?.name?.slice(0, 1).toUpperCase() ?? "?"}</div>
+          <div><strong>{user?.name ?? "Loading account"}</strong><small>{user?.role ?? " "}</small></div>
+          <button type="button" aria-label="Log out" onClick={() => void logout()}>↗</button>
         </div>
-        <button
-          className="theme-toggle"
-          type="button"
-          aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
-          onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
-        >
-          <span className="theme-icon" aria-hidden="true">{theme === "dark" ? "☀" : "☾"}</span>
-          <span className="theme-label">{theme === "dark" ? "Light" : "Dark"}</span>
-        </button>
-        <div className="profile-menu" ref={profileMenu}>
-          <button
-            className="profile-menu-trigger"
-            type="button"
-            aria-label="Open profile menu"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((open) => !open)}
-          >
-            <span className="profile-avatar" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <path d="M12 12a4.25 4.25 0 1 0 0-8.5 4.25 4.25 0 0 0 0 8.5Z" />
-                <path d="M4.5 20.25a7.5 7.5 0 0 1 15 0" />
-              </svg>
-              <span className="profile-presence"></span>
-            </span>
-            <span className="profile-menu-label">Profile</span>
-            <svg className="profile-chevron" viewBox="0 0 20 20" aria-hidden="true">
-              <path d="m5 7.5 5 5 5-5" />
-            </svg>
-          </button>
-          {menuOpen && (
-            <div className="profile-dropdown" role="menu">
-              <button type="button" role="menuitem" onClick={openEditProfile}>Edit Profile</button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setLogoutMessage("");
-                  logoutDialog.current?.showModal();
-                }}
-              >
-                Logout
-              </button>
-            </div>
-          )}
-        </div>
-      </nav>
+      </aside>
 
-      <main className="dashboard-content">
-        <section className="dashboard-overview dashboard-hero" aria-label="Account overview">
-          <div className="hero-decoration hero-decoration-one" aria-hidden="true"></div>
-          <div className="hero-decoration hero-decoration-two" aria-hidden="true"></div>
-          <div className="hero-copy">
-            <p className="dashboard-eyebrow">YOUR PERSONAL SPACE</p>
-            <div className="hero-greeting">
-              <span className="hero-avatar" aria-hidden="true">{user?.name.charAt(0).toUpperCase() ?? "V"}</span>
-              <div>
-                <p className="welcome">Hello, <strong>{user?.name ?? "..."}</strong> <span aria-hidden="true">✦</span></p>
-                <p className="dashboard-date">{today}</p>
+      <main className="rl-workspace">
+        <header className="rl-topbar">
+          <div><span>REPAIRLOOP / {user?.role?.toUpperCase() ?? "ACCOUNT"}</span><h1>{pageTitle}</h1></div>
+          <div className="rl-top-actions">
+            <button type="button" onClick={() => setTab("notifications")}>Updates <span>{notifications.length}</span></button>
+            <button type="button" className="rl-top-profile" onClick={() => setTab("profile")}>Edit profile</button>
+          </div>
+        </header>
+        <div className={`rl-toast${message ? (success ? " success" : " error") : ""}`} role="status" aria-live="polite">
+          {loading ? "Loading live RepairLoop data..." : message}
+        </div>
+
+        {tab === "overview" && (
+          <div className="rl-page">
+            <section className="rl-welcome">
+              <div><span className="rl-eyebrow">{user?.role === "admin" ? "SYSTEM OVERVIEW" : user?.role === "worker" ? "YOUR WORK QUEUE" : "YOUR COMMUNITY DASHBOARD"}</span>
+                <h2>Welcome back, {user?.name?.split(" ")[0] ?? "there"}</h2>
+                <p>Track real reports and repairs from submission through verification.</p>
               </div>
-            </div>
-            <p className="hero-quote">“Great things are done by a series of small things brought together.”</p>
-            <p className="hero-quote-author">— Vincent van Gogh</p>
-            <div className="hero-contact">
-              <span>{user?.email}</span>
-              <span className="hero-contact-divider" aria-hidden="true"></span>
-              <span>Department <strong>{user?.dept || "Not set"}</strong></span>
-            </div>
+              {user?.role === "citizen" && <button type="button" className="rl-primary" onClick={() => setTab("report")}>＋ Report an issue</button>}
+            </section>
+            <section className="rl-stat-grid rl-stat-grid-six" aria-label="Complaint statistics">
+              <article><span>Total complaints</span><strong>{dashboard?.summary.total ?? "—"}</strong><small>Within your authorized view</small></article>
+              <article><span>Resolved complaints</span><strong>{dashboard?.summary.resolved ?? "—"}</strong><small>Verified or closed</small></article>
+              <article><span>Pending complaints</span><strong>{dashboard?.summary.pending ?? "—"}</strong><small>Submitted, assigned, or reopened</small></article>
+              <article><span>In progress</span><strong>{dashboard?.summary.inProgress ?? "—"}</strong><small>Including verification requests</small></article>
+              <article><span>Overdue complaints</span><strong>{dashboard?.summary.overdue ?? "—"}</strong><small>Past their recorded deadline</small></article>
+              <article><span>Resolution rate</span><strong>{dashboard ? `${dashboard.summary.resolutionPercentage}%` : "—"}</strong><small>Resolved / total complaints</small></article>
+            </section>
+            <section className="rl-dashboard-charts" aria-label="Complaint analytics">
+              <article className="rl-card">
+                <div className="rl-card-heading"><div><span className="rl-eyebrow">CURRENT WORKLOAD</span><h2>Complaints by status</h2></div></div>
+                {!dashboard || dashboard.summary.total === 0
+                  ? <p className="rl-chart-empty">{loading ? "Loading complaint data…" : dashboard ? "No complaints to chart yet." : "Analytics are unavailable."}</p>
+                  : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
+                      <PieChart>
+                        <Pie data={chartStatuses} dataKey="count" nameKey="status" innerRadius={62} outerRadius={91} paddingAngle={2}>
+                          {chartStatuses.map((entry) => <Cell key={entry.status} fill={statusColors[entry.status]} />)}
+                        </Pie>
+                        <Tooltip />
+                        <Legend verticalAlign="bottom" height={54} />
+                      </PieChart>
+                    </ResponsiveContainer></div>}
+              </article>
+              <article className="rl-card">
+                <div className="rl-card-heading"><div><span className="rl-eyebrow">LAST 12 MONTHS</span><h2>Reported vs resolved</h2></div></div>
+                {!dashboard || dashboard.monthly.every((item) => item.reported === 0 && item.resolved === 0)
+                  ? <p className="rl-chart-empty">{loading ? "Loading monthly data…" : dashboard ? "No monthly complaint history yet." : "Analytics are unavailable."}</p>
+                  : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
+                      <LineChart data={dashboard.monthly} margin={{ top: 8, right: 12, bottom: 4, left: -18 }}>
+                        <CartesianGrid stroke="#e9eee9" strokeDasharray="3 3" />
+                        <XAxis dataKey="month" tickFormatter={formatMonth} minTickGap={22} />
+                        <YAxis allowDecimals={false} />
+                        <Tooltip labelFormatter={(value) => formatMonth(String(value))} />
+                        <Legend />
+                        <Line type="monotone" dataKey="reported" name="Reported" stroke="#d7a43e" strokeWidth={2.5} dot={false} />
+                        <Line type="monotone" dataKey="resolved" name="Resolved" stroke="#3d9363" strokeWidth={2.5} dot={false} />
+                      </LineChart>
+                    </ResponsiveContainer></div>}
+              </article>
+              <article className="rl-card">
+                <div className="rl-card-heading"><div><span className="rl-eyebrow">ISSUE MIX</span><h2>Complaints by category</h2></div></div>
+                {!dashboard?.categoryBreakdown.length
+                  ? <p className="rl-chart-empty">{loading ? "Loading categories…" : dashboard ? "No categorized complaints yet." : "Analytics are unavailable."}</p>
+                  : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
+                      <BarChart data={dashboard.categoryBreakdown} margin={{ top: 8, right: 12, bottom: 46, left: -18 }}>
+                        <CartesianGrid stroke="#e9eee9" strokeDasharray="3 3" />
+                        <XAxis dataKey="category" interval={0} angle={-24} textAnchor="end" height={62} />
+                        <YAxis allowDecimals={false} />
+                        <Tooltip />
+                        <Bar dataKey="count" name="Complaints" fill="#d7a43e" radius={[5, 5, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer></div>}
+              </article>
+              <article className="rl-card">
+                <div className="rl-card-heading"><div><span className="rl-eyebrow">RESOLVED RECORDS</span><h2>Average resolution time</h2></div></div>
+                {!dashboard?.resolutionByCategory.length
+                  ? <p className="rl-chart-empty">{loading ? "Loading resolution times…" : dashboard ? "No verified or closed repairs to measure yet." : "Analytics are unavailable."}</p>
+                  : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
+                      <BarChart data={dashboard.resolutionByCategory} layout="vertical" margin={{ top: 8, right: 24, bottom: 8, left: 12 }}>
+                        <CartesianGrid stroke="#e9eee9" strokeDasharray="3 3" />
+                        <XAxis type="number" tickFormatter={(value) => `${value}d`} />
+                        <YAxis type="category" dataKey="category" width={112} />
+                        <Tooltip formatter={(value) => [`${value} days`, "Average resolution"]} />
+                        <Bar dataKey="averageDays" name="Average days" fill="#6484b7" radius={[0, 5, 5, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer></div>}
+              </article>
+              <article className="rl-card">
+                <div className="rl-card-heading"><div><span className="rl-eyebrow">REPEAT ASSETS</span><h2>Recurring complaints over time</h2></div></div>
+                {!dashboard || dashboard.recurringTrend.every((item) => item.count === 0)
+                  ? <p className="rl-chart-empty">{loading ? "Loading recurrence history…" : dashboard ? "No repeat reports for registered assets yet." : "Analytics are unavailable."}</p>
+                  : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
+                      <LineChart data={dashboard.recurringTrend} margin={{ top: 8, right: 12, bottom: 4, left: -18 }}>
+                        <CartesianGrid stroke="#e9eee9" strokeDasharray="3 3" />
+                        <XAxis dataKey="month" tickFormatter={formatMonth} minTickGap={22} />
+                        <YAxis allowDecimals={false} />
+                        <Tooltip labelFormatter={(value) => formatMonth(String(value))} />
+                        <Line type="monotone" dataKey="count" name="Reports on repeat assets" stroke="#bd6d58" strokeWidth={2.5} activeDot={{ r: 5 }} />
+                      </LineChart>
+                    </ResponsiveContainer></div>}
+              </article>
+            </section>
+            <section className="rl-content-grid">
+              <article className="rl-card">
+                <div className="rl-card-heading"><div><span className="rl-eyebrow">LATEST REPORTS</span><h2>Recent complaints</h2></div>
+                  <button type="button" className="rl-link-button" onClick={() => setTab(user?.role === "worker" ? "assignments" : "complaints")}>View records →</button>
+                </div>
+                {complaints.slice(0, 5).length === 0
+                  ? <p className="rl-empty">{loading ? "Loading complaints…" : dashboard ? "No complaints have been reported yet." : "Complaint records are unavailable."}</p>
+                  : <div className="rl-activity-list">{complaints.slice(0, 5).map((item) => <button key={item._id} type="button" onClick={() => { setSelectedComplaintId(String(item._id)); setTab("details"); }}>
+                      <span className="rl-activity-dot" /><span><strong>{item.title}</strong><small>{item.category} · {item.location}</small><small>{new Date(item.createdAt).toLocaleString()}</small></span>
+                    </button>)}</div>}
+              </article>
+              <article className="rl-card">
+                <div className="rl-card-heading"><div><span className="rl-eyebrow">LATEST ACTIVITY</span><h2>Status & repair updates</h2></div></div>
+                {notifications.slice(0, 5).length === 0
+                  ? <p className="rl-empty">{loading ? "Loading updates…" : dashboard ? "Updates will appear here when a complaint changes." : "Activity records are unavailable."}</p>
+                  : <div className="rl-activity-list">{notifications.slice(0, 5).map((item) => <button key={item.id} type="button" onClick={() => { setSelectedComplaintId(String(item.complaintId)); setTab("details"); }}>
+                      <span className="rl-activity-dot" /><span><strong>{item.status === "Awaiting Verification" ? "Repair submitted for verification" : item.status}</strong><small>{item.complaintTitle}</small><small>{new Date(item.createdAt).toLocaleString()}</small></span>
+                    </button>)}</div>}
+              </article>
+            </section>
           </div>
-          <div className="hero-side-note" aria-hidden="true">
-            <span className="hero-side-note-icon">✧</span>
-            <span className="hero-side-note-title">Make today<br />count</span>
-            <span className="hero-side-note-caption">one idea at a time</span>
-          </div>
-        </section>
-
-        <div className="dashboard-section-heading">
-          <div><p className="panel-kicker">THE SNAPSHOT</p><h2>Your progress at a glance</h2></div>
-          <span className="section-heading-note">Small steps, bright ideas <span aria-hidden="true">✦</span></span>
-        </div>
-        <section className="dashboard-stats" aria-label="Dashboard summary">
-          <article className="stat-card stat-card-primary">
-            <span className="stat-icon" aria-hidden="true">✓</span>
-            <div><strong>Active</strong><span>Account status</span></div>
-          </article>
-          <article className="stat-card stat-card-blue">
-            <span className="stat-icon" aria-hidden="true">☆</span>
-            <div><strong>5 Days</strong><span>Login streak</span></div>
-          </article>
-          <article className="stat-card stat-card-coral">
-            <span className="stat-icon" aria-hidden="true">◷</span>
-            <div><strong>Today, {loginTime}</strong><span>Last login</span></div>
-          </article>
-          <article className="stat-card stat-card-purple">
-            <span className="stat-icon" aria-hidden="true">✦</span>
-            <div><strong>{user?.isAdmin ? "Admin" : "Member"}</strong><span>Account role</span></div>
-          </article>
-        </section>
-
-        <section className="completion-card" aria-label="Profile completion">
-          <div className="completion-copy"><span className="completion-icon" aria-hidden="true">✦</span><div><h2>Profile completion</h2><p>You’re off to a great start. Add a little more to your profile.</p></div></div>
-          <div className="completion-progress"><div className="completion-progress-label"><span>Profile strength</span><strong>80%</strong></div><div className="completion-track" role="progressbar" aria-label="Profile completion" aria-valuemin={0} aria-valuemax={100} aria-valuenow={80}><span /></div></div>
-        </section>
-
-        <section className="dashboard-panels" aria-label="Activity and quick actions">
-          <article className="dashboard-panel activity-panel" id="recentActivity">
-            <div className="panel-heading"><div><p className="panel-kicker">YOUR JOURNEY</p><h2>Recent activity</h2></div><span className="panel-heading-icon" aria-hidden="true">◷</span></div>
-            <ol className="activity-timeline">
-              <li className="activity-item"><span className="activity-marker activity-marker-violet" aria-hidden="true">✓</span><div><strong>Signed in to your account</strong><p>Today <span>·</span> Just now</p></div><span className="activity-status">Now</span></li>
-              <li className="activity-item"><span className="activity-marker activity-marker-blue" aria-hidden="true">◎</span><div><strong>Profile is looking good</strong><p>Your details are up to date</p></div></li>
-              <li className="activity-item"><span className="activity-marker activity-marker-pink" aria-hidden="true">▤</span><div><strong>Welcome to VV Login</strong><p>Your account is ready to go</p></div></li>
-            </ol>
-          </article>
-          <article className="dashboard-panel quick-actions-panel">
-            <div className="panel-heading"><div><p className="panel-kicker">AT YOUR FINGERTIPS</p><h2>Quick actions</h2></div><span className="panel-heading-icon panel-heading-icon-warm" aria-hidden="true">✧</span></div>
-            <div className="quick-actions-list">
-              <button className="quick-action" type="button" onClick={openEditProfile}><span className="quick-action-icon quick-action-violet" aria-hidden="true">✎</span><span className="quick-action-copy"><strong>Edit profile</strong><span>Update your personal details</span></span><span className="quick-action-arrow" aria-hidden="true">↗</span></button>
-              <button className="quick-action" type="button" disabled><span className="quick-action-icon quick-action-blue" aria-hidden="true">▣</span><span className="quick-action-copy"><strong>Change password</strong><span>Coming soon</span></span><span className="quick-action-arrow" aria-hidden="true">↗</span></button>
-              <a className="quick-action" href="#recentActivity"><span className="quick-action-icon quick-action-pink" aria-hidden="true">⌁</span><span className="quick-action-copy"><strong>View activity</strong><span>See your latest account updates</span></span><span className="quick-action-arrow" aria-hidden="true">↗</span></a>
-              <button className="quick-action" type="button" onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}><span className="quick-action-icon quick-action-amber" aria-hidden="true">☼</span><span className="quick-action-copy"><strong>Settings</strong><span>Adjust your dashboard appearance</span></span><span className="quick-action-arrow" aria-hidden="true">↗</span></button>
-            </div>
-          </article>
-        </section>
-
-        <div className="dashboard-actions">
-          <button className="btn delete-account-btn" type="button" onClick={() => deleteDialog.current?.showModal()}>Delete Account</button>
-        </div>
-
-        {user?.isAdmin && (
-          <section id="accountManagement" aria-labelledby="accountsHeading">
-            <div className="account-section-header">
-              <div><h2 id="accountsHeading">User Accounts</h2><p className="account-count" aria-live="polite">{accountQuery ? `Showing ${filteredAccounts.length} of ${accounts.length} accounts` : `${accounts.length} ${accounts.length === 1 ? "account" : "accounts"}`}</p></div>
-              <label className="account-search"><span className="visually-hidden">Search accounts</span><input type="search" placeholder="Search accounts" autoComplete="off" value={accountQuery} onChange={(event) => setAccountQuery(event.target.value)} /></label>
-            </div>
-            {filteredAccounts.length === 0 && <p className="account-search-empty">{accountQuery ? "No accounts match your search." : "No accounts to display."}</p>}
-            <ul className="account-list">
-              {filteredAccounts.map((account) => (
-                <li className="account-item" key={account.id}>
-                  <div className="account-details"><strong>{account.name}</strong><span>{account.email}</span><span>Dept: {account.dept || "Not set"}</span></div>
-                  <button className="delete-btn" type="button" disabled={deletingId === account.id} onClick={() => void deleteAccount(account)}>{deletingId === account.id ? "Deleting..." : "Delete"}</button>
-                </li>
-              ))}
-            </ul>
-          </section>
         )}
-        <p id="dashboardMessage" className={message ? (messageSuccess ? "success" : "error") : ""} role="status" aria-live="polite">{message}</p>
+
+        {(tab === "complaints" || tab === "assignments") && (
+          <div className="rl-page">
+            <section className="rl-card">
+              <div className="rl-card-heading"><div><span className="rl-eyebrow">{tab === "assignments" ? "WORKER QUEUE" : "TRACKING"}</span><h2>{tab === "assignments" ? "Assigned complaints" : user?.role === "admin" ? "All complaints" : "My complaints"}</h2></div>
+                <span className="rl-result-count">{visibleComplaints.length} records</span>
+              </div>
+              <div className="rl-filters">
+                <label className="rl-search"><span aria-hidden="true">⌕</span><input aria-label="Search complaints" placeholder="Search title, location or ID" value={complaintSearch} onChange={(event) => setComplaintSearch(event.target.value)} /></label>
+                <label><span className="sr-only">Filter by status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="">All statuses</option>{statuses.map((status) => <option key={status}>{status}</option>)}</select></label>
+                <label><span className="sr-only">Filter by category</span><select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option value="">All categories</option>{[...new Set(complaints.map((item) => item.category))].map((category) => <option key={category}>{category}</option>)}</select></label>
+              </div>
+              <div className="rl-table-wrap"><table className="rl-table">
+                <thead><tr><th>Complaint ID</th><th>Issue</th><th>Location</th><th>Priority</th><th>Status</th><th>Submitted</th><th>Photo</th><th /></tr></thead>
+                <tbody>
+                  {visibleComplaints.map((item) => <tr key={item._id}>
+                    <td className="rl-id" title={item._id}>{String(item._id).slice(-8)}</td>
+                    <td><strong>{item.title}</strong><small>{item.category}</small></td>
+                    <td>{item.location}</td><td>{item.priority ?? "Not set"}</td>
+                    <td><span className={`rl-badge status-${String(item.status).replaceAll(" ", "-").toLowerCase()}`}>{item.status}</span></td>
+                    <td>{item.createdAt ? new Date(item.createdAt).toLocaleDateString() : "—"}</td>
+                    <td>{item.photograph ? <img className="rl-thumb" src={item.photograph} alt={`Photo for ${item.title}`} /> : "—"}</td>
+                    <td><button className="rl-link-button" type="button" onClick={() => { setSelectedComplaintId(item._id); setTab("details"); }}>Details</button></td>
+                  </tr>)}
+                  {visibleComplaints.length === 0 && <tr><td colSpan={8} className="rl-empty-cell">{loading ? "Loading complaints…" : "No complaints match these filters."}</td></tr>}
+                </tbody>
+              </table></div>
+            </section>
+          </div>
+        )}
+
+        {tab === "details" && (
+          <div className="rl-page">
+            <button className="rl-back-button" type="button" onClick={() => setTab(user?.role === "worker" ? "assignments" : "complaints")}>← Back to complaints</button>
+            {!selectedComplaint ? <section className="rl-card"><p className="rl-empty">That complaint is not available in your authorized records.</p></section> : (
+              <section className="rl-detail-grid">
+                <article className="rl-card rl-card-wide">
+                  <div className="rl-card-heading"><div><span className="rl-eyebrow">COMPLAINT {selectedComplaint._id}</span><h2>{selectedComplaint.title}</h2></div><span className={`rl-badge status-${String(selectedComplaint.status).replaceAll(" ", "-").toLowerCase()}`}>{selectedComplaint.status}</span></div>
+                  <div className="rl-detail-facts"><span><small>Category</small><strong>{selectedComplaint.category}</strong></span><span><small>Location</small><strong>{selectedComplaint.location}</strong></span><span><small>Priority</small><strong>{selectedComplaint.priority ?? "Not set"}</strong></span><span><small>Submitted</small><strong>{selectedComplaint.createdAt ? new Date(selectedComplaint.createdAt).toLocaleString() : "—"}</strong></span></div>
+                  <p className="rl-description">{selectedComplaint.description}</p>
+                  {selectedComplaint.photograph && <img className="rl-detail-photo" src={selectedComplaint.photograph} alt={`Reported issue: ${selectedComplaint.title}`} />}
+                  {selectedComplaint.beforeRepairPhotos?.length > 0 && <div><h3>Before repair</h3><div className="rl-photo-row">{selectedComplaint.beforeRepairPhotos.map((photo: string) => <img key={photo} src={photo} alt="Before repair" />)}</div></div>}
+                  {selectedComplaint.afterRepairPhotos?.length > 0 && <div><h3>After repair</h3><div className="rl-photo-row">{selectedComplaint.afterRepairPhotos.map((photo: string) => <img key={photo} src={photo} alt="After repair" />)}</div></div>}
+                  {selectedComplaint.evidencePhotos?.length > 0 && !selectedComplaint.beforeRepairPhotos?.length && <div><h3>Repair evidence</h3><div className="rl-photo-row">{selectedComplaint.evidencePhotos.map((photo: string) => <img key={photo} src={photo} alt="Repair evidence" />)}</div></div>}
+                  {selectedComplaint.repairNotes?.length > 0 && <div className="rl-repair-notes"><h3>Worker notes</h3>{selectedComplaint.repairNotes.map((note: any, index: number) => <p key={`${note.at}-${index}`}>{note.text}<small>{note.at ? new Date(note.at).toLocaleString() : ""}</small></p>)}</div>}
+
+                  {user?.role === "admin" && selectedComplaint.status !== "Verified" && (
+                    <label className="rl-assignment">Assign maintenance worker
+                      <select defaultValue={selectedComplaint.worker?._id ?? ""} disabled={busy} onChange={(event) => event.target.value && void assignComplaint(selectedComplaint._id, event.target.value)}>
+                        <option value="">Select worker</option>{users.filter((account) => account.role === "worker").map((worker) => <option key={worker.id} value={worker.id}>{worker.name}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  {user?.role === "admin" && (
+                    <form key={`${selectedComplaint._id}-${selectedComplaint.updatedAt}`} className="rl-sla-form" onSubmit={(event) => void saveSla(event, selectedComplaint._id)}>
+                      <strong>Priority & service deadline</strong>
+                      <label>Priority<select name="priority" defaultValue={selectedComplaint.priority ?? "Medium"} disabled={busy}>
+                        <option>Low</option><option>Medium</option><option>High</option><option>Critical</option>
+                      </select></label>
+                      <label>Repair deadline<input name="deadline" type="date" defaultValue={selectedComplaint.deadline ? new Date(selectedComplaint.deadline).toISOString().slice(0, 10) : ""} disabled={busy} /></label>
+                      <button className="rl-primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save SLA"}</button>
+                    </form>
+                  )}
+                  {user?.role === "worker" && selectedComplaint.status === "Assigned" && (
+                    <div className="rl-verification"><button type="button" className="rl-primary" disabled={busy} onClick={() => void respondToAssignment(selectedComplaint._id, "accept")}>Accept assignment</button><button type="button" className="rl-danger" disabled={busy} onClick={() => void respondToAssignment(selectedComplaint._id, "reject")}>Reject assignment</button></div>
+                  )}
+                  {user?.role === "worker" && selectedComplaint.worker && ["In Progress", "Reopened"].includes(selectedComplaint.status) && (
+                    <form className="rl-progress" onSubmit={(event) => void updateProgress(event, selectedComplaint._id)}>
+                      <label>Progress status<select name="status" defaultValue="In Progress"><option value="In Progress">In progress</option><option value="Awaiting Verification">Repair completed — request verification</option></select></label>
+                      <label>Repair note<input name="note" required maxLength={1000} /></label>
+                      <label>Before repair photos<input name="beforePhotos" type="file" multiple accept="image/jpeg,image/png,image/webp" /></label>
+                      <label>After repair photos<input name="afterPhotos" type="file" multiple accept="image/jpeg,image/png,image/webp" /></label>
+                      <button className="rl-primary" type="submit" disabled={busy}>Save progress</button>
+                    </form>
+                  )}
+                  {user?.role === "citizen" && selectedComplaint.status === "Awaiting Verification" && (
+                    <div className="rl-verification"><button type="button" className="rl-primary" onClick={() => void verifyComplaint(selectedComplaint._id, true)}>Confirm repair</button><button type="button" className="rl-danger" onClick={() => void verifyComplaint(selectedComplaint._id, false)}>Reopen issue</button></div>
+                  )}
+                </article>
+                <article className="rl-card">
+                  <div className="rl-card-heading"><div><span className="rl-eyebrow">AUDIT HISTORY</span><h2>Status timeline</h2></div></div>
+                  {!selectedComplaint.history?.length ? <p className="rl-empty">No history has been recorded.</p> : <ol className="rl-timeline">
+                    {[...selectedComplaint.history].reverse().map((entry: any, index: number) => <li key={entry._id ?? `${entry.status}-${index}`}>
+                      <span className="rl-timeline-marker" /><div><strong>{entry.status}</strong><p>{entry.note || "Status updated"}</p><small>{entry.at ? new Date(entry.at).toLocaleString() : "Time not recorded"}</small></div>
+                    </li>)}
+                  </ol>}
+                </article>
+              </section>
+            )}
+          </div>
+        )}
+
+        {tab === "report" && user?.role === "citizen" && (
+          <div className="rl-page"><section className="rl-card rl-form-card">
+            <span className="rl-eyebrow">CITIZEN REPORT</span><h2>Report an infrastructure problem</h2>
+            <form className="rl-form" noValidate onSubmit={reportProblem}>
+              <label>Problem title<input name="title" maxLength={120} required /></label>
+              <label>Category<select name="category" value={reportCategory} onChange={(event) => setReportCategory(event.target.value)} required>
+                <option value="">Select category</option>
+                {reportCategory && !["Streetlight", "Water Leakage", "Public Tap", "Classroom Fan", "Public Furniture", "Public Facility", "Other"].includes(reportCategory) && <option value={reportCategory}>{reportCategory}</option>}
+                <option>Streetlight</option><option>Water Leakage</option><option>Public Tap</option><option>Classroom Fan</option><option>Public Furniture</option><option>Public Facility</option><option>Other</option>
+              </select></label>
+              <label>Asset ID (if known)<input name="assetId" maxLength={50} placeholder="e.g. TL-001" value={reportAssetId} onChange={(event) => setReportAssetId(event.target.value)} /></label>
+              <label>Location<input name="location" maxLength={200} required value={reportLocation} onChange={(event) => setReportLocation(event.target.value)} /></label>
+              <label className="rl-full">Description<textarea name="description" maxLength={2000} required /></label>
+              <label className="rl-full">Problem photograph<input name="photograph" type="file" accept="image/jpeg,image/png,image/webp" required /></label>
+              <button className="rl-primary rl-full" type="submit" disabled={busy}>{busy ? "Submitting…" : "Submit complaint"}</button>
+            </form>
+          </section></div>
+        )}
+
+        {tab === "scan" && user?.role === "citizen" && (
+          <div className="rl-page">
+            <section className="rl-welcome"><div><span className="rl-eyebrow">ASSET REPORTING</span><h2>Scan & report</h2><p>Scan an asset QR code or enter its printed ID to prefill a report.</p></div></section>
+            <section className="rl-card rl-scan-card">
+              <form className="rl-asset-lookup" onSubmit={(event) => void findAsset(event)}>
+                <label htmlFor="assetLookup">Asset ID</label><div><input id="assetLookup" value={assetLookup} onChange={(event) => setAssetLookup(event.target.value)} placeholder="e.g. TL-001" required /><button className="rl-primary" type="submit" disabled={busy}>{busy ? "Looking up…" : "Find asset"}</button></div>
+              </form>
+              {reportAssetId && <div className="rl-asset-result"><div><span className="rl-eyebrow">REGISTERED ASSET</span><h3>{reportAssetId}</h3><p>{reportCategory || "Category unavailable"} · {reportLocation || "Location unavailable"}</p></div><button className="rl-primary" type="button" onClick={() => setTab("report")}>Report this asset</button></div>}
+            </section>
+            <section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">REGISTERED INFRASTRUCTURE</span><h2>Browse assets</h2></div><button className="rl-link-button" type="button" onClick={() => setTab("assets")}>View all →</button></div>
+              <div className="rl-asset-grid">{assets.slice(0, 6).map((asset) => <article key={asset._id}><span className="rl-asset-symbol">{asset.category?.slice(0, 1) ?? "A"}</span><h3>{asset.name}</h3><p>{asset.category} · {asset.location}</p><button className="rl-link-button" type="button" onClick={() => { setReportAssetId(asset.assetId); setAssetLookup(asset.assetId); setReportCategory(asset.category); setReportLocation(asset.location); }}>Use this asset →</button></article>)}
+                {assets.length === 0 && <p className="rl-empty">{loading ? "Loading assets…" : "No active assets are registered yet."}</p>}</div>
+            </section>
+          </div>
+        )}
+
+        {tab === "assets" && (
+          <div className="rl-page">
+            {user?.role === "admin" && <section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">ADMINISTRATION</span><h2>{editingAsset ? "Update asset" : "Register infrastructure asset"}</h2></div></div>
+              <form key={editingAsset?._id ?? "new-asset"} className="rl-form" onSubmit={createAsset}>
+                <label>Name<input name="name" maxLength={120} defaultValue={editingAsset?.name ?? ""} required /></label><label>Unique asset ID<input name="assetId" maxLength={50} defaultValue={editingAsset?.assetId ?? ""} required /></label>
+                <label>Category<input name="category" maxLength={50} defaultValue={editingAsset?.category ?? ""} required /></label><label>Location<input name="location" maxLength={200} defaultValue={editingAsset?.location ?? ""} required /></label>
+                <label>Registration date<input name="registrationDate" type="date" defaultValue={editingAsset?.registrationDate ? new Date(editingAsset.registrationDate).toISOString().slice(0, 10) : ""} /></label>
+                <label>Installation date<input name="installationDate" type="date" defaultValue={editingAsset?.installationDate ? new Date(editingAsset.installationDate).toISOString().slice(0, 10) : ""} /></label>
+                <label>Latitude<input name="latitude" type="number" step="any" min="-90" max="90" defaultValue={editingAsset?.coordinates?.latitude ?? ""} /></label>
+                <label>Longitude<input name="longitude" type="number" step="any" min="-180" max="180" defaultValue={editingAsset?.coordinates?.longitude ?? ""} /></label>
+                <label>Condition<select name="condition" defaultValue={editingAsset?.condition ?? "Good"}><option>Good</option><option>Needs Attention</option><option>Damaged</option><option>Out of Service</option></select></label>
+                <label className="rl-full">Description<textarea name="description" maxLength={1000} defaultValue={editingAsset?.description ?? ""} required /></label>
+                <label className="rl-check rl-full"><input name="active" type="checkbox" defaultChecked={editingAsset?.active ?? true} /> Active asset</label>
+                <div className="rl-form-actions rl-full"><button className="rl-primary" type="submit" disabled={busy}>{editingAsset ? "Save asset" : "Register asset"}</button>
+                  {editingAsset && <button className="rl-secondary" type="button" onClick={() => setEditingAsset(null)}>Cancel</button>}</div>
+              </form>
+            </section>}
+            <section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">ASSET REGISTRY</span><h2>Infrastructure assets</h2></div><span className="rl-result-count">{assets.filter((asset) => asset.active).length} active</span></div>
+              <div className="rl-asset-grid">{assets.map((asset) => {
+                const reportUrl = `${window.location.origin}/dashboard?assetId=${encodeURIComponent(asset.assetId)}`;
+                return <article key={asset._id}><div className="rl-asset-card-head"><span className="rl-asset-symbol">{asset.category?.slice(0, 1) ?? "A"}</span><span className={`rl-badge ${asset.active ? "status-verified" : ""}`}>{asset.active ? asset.condition : "Inactive"}</span></div>
+                  <h3>{asset.name}</h3><p>{asset.assetId} · {asset.category}<br />{asset.location}</p>
+                  {asset.coordinates && <small>Coordinates: {asset.coordinates.latitude}, {asset.coordinates.longitude}</small>}
+                  {asset.active && user?.role === "admin" && <div className="rl-asset-qr"><QRCodeSVG value={reportUrl} size={88} title={`QR code for ${asset.assetId}`} /><a href={reportUrl}>Open scan report</a></div>}
+                  {user?.role === "admin" && <button className="rl-secondary" type="button" onClick={() => setEditingAsset(asset)}>Edit asset</button>}
+                  {user?.role !== "admin" && asset.active && <button className="rl-link-button" type="button" onClick={() => { setReportAssetId(asset.assetId); setAssetLookup(asset.assetId); setReportCategory(asset.category); setReportLocation(asset.location); setTab("report"); }}>Report this asset →</button>}
+                </article>;
+              })}
+                {assets.length === 0 && <p className="rl-empty">{loading ? "Loading assets…" : "No assets have been registered."}</p>}</div>
+            </section>
+          </div>
+        )}
+
+        {tab === "impact" && user?.role === "citizen" && (
+          <div className="rl-page"><section className="rl-welcome"><div><span className="rl-eyebrow">COMMUNITY TRANSPARENCY</span><h2>Community impact</h2><p>Aggregate counts from RepairLoop records. No resident details are shown.</p></div></section>
+            <section className="rl-stat-grid"><article><span>Community reports</span><strong>{impact?.totalComplaints ?? "—"}</strong><small>All recorded complaints</small></article><article><span>Active assets</span><strong>{impact?.activeAssets ?? "—"}</strong><small>In the asset registry</small></article><article><span>Verified repairs</span><strong>{impact?.statusCounts?.Verified ?? "—"}</strong><small>Citizen-confirmed</small></article><article><span>Awaiting verification</span><strong>{impact?.statusCounts?.["Awaiting Verification"] ?? "—"}</strong><small>Repair submitted</small></article></section>
+            <section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">REPORTED ISSUES</span><h2>Category distribution</h2></div></div>
+              {!impact ? <p className="rl-empty">{loading ? "Loading community data…" : "Community analytics are unavailable."}</p> : impact.categories.length === 0 ? <p className="rl-empty">There are no recorded reports to chart yet.</p> : <div className="rl-category-chart">{impact.categories.map((entry: any) => <div key={entry.category}><span>{entry.category}</span><div><i style={{ width: `${Math.max(3, entry.count / maxCategoryCount * 100)}%` }} /></div><strong>{entry.count}</strong></div>)}</div>}
+            </section>
+            <section className="rl-card">
+              <div className="rl-card-heading"><div><span className="rl-eyebrow">COMMUNITY TREND</span><h2>Monthly reports vs verified repairs</h2></div></div>
+              {!impact ? <p className="rl-chart-empty">{loading ? "Loading monthly data…" : "Community analytics are unavailable."}</p>
+                : impact.monthly.every((item: any) => item.reported === 0 && item.resolved === 0)
+                  ? <p className="rl-chart-empty">No monthly community history yet.</p>
+                  : <div className="rl-chart"><ResponsiveContainer width="100%" height={280}>
+                      <LineChart data={impact.monthly} margin={{ top: 8, right: 12, bottom: 4, left: -18 }}>
+                        <CartesianGrid stroke="#e9eee9" strokeDasharray="3 3" />
+                        <XAxis dataKey="month" tickFormatter={formatMonth} minTickGap={22} />
+                        <YAxis allowDecimals={false} />
+                        <Tooltip labelFormatter={(value) => formatMonth(String(value))} />
+                        <Legend />
+                        <Line type="monotone" dataKey="reported" name="Reported" stroke="#d7a43e" strokeWidth={2.5} dot={false} />
+                        <Line type="monotone" dataKey="resolved" name="Verified or closed" stroke="#3d9363" strokeWidth={2.5} dot={false} />
+                      </LineChart>
+                    </ResponsiveContainer></div>}
+            </section>
+          </div>
+        )}
+
+        {tab === "notifications" && (
+          <div className="rl-page"><section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">COMPLAINT ACTIVITY</span><h2>Notifications & updates</h2></div><span className="rl-result-count">{notifications.length} updates</span></div>
+            {notifications.length === 0 ? <p className="rl-empty">No complaint updates are available for this account yet.</p> : <ol className="rl-notification-list">{notifications.map((item) => <li key={item.id}><span className="rl-activity-dot" /><div><strong>{item.status}</strong><p>{item.message || `Complaint status changed to ${item.status}.`}</p><button className="rl-link-button" type="button" onClick={() => { setSelectedComplaintId(String(item.complaintId)); setTab("details"); }}>{item.complaintTitle} · View details →</button></div><time>{new Date(item.createdAt).toLocaleString()}</time></li>)}</ol>}
+          </section></div>
+        )}
+
+        {tab === "profile" && user && (
+          <div className="rl-page"><section className="rl-card rl-form-card"><span className="rl-eyebrow">ACCOUNT SETTINGS</span><h2>Profile management</h2>
+            <form className="rl-form" onSubmit={(event) => void saveProfile(event)}>
+              <label>Full name<input name="name" type="text" maxLength={100} defaultValue={user.name} required /></label>
+              <label>Email address<input name="email" type="email" maxLength={254} defaultValue={user.email} required /></label>
+              <label>Department<input name="dept" type="text" maxLength={50} defaultValue={user.dept} required /></label>
+              <button className="rl-primary rl-full" type="submit" disabled={profileBusy}>{profileBusy ? "Saving…" : "Save profile"}</button>
+            </form>
+            <div className="rl-danger-zone"><div><strong>Delete account</strong><p>Permanently remove your account and its private records.</p></div><button type="button" className="rl-danger" onClick={() => void deleteAccount()}>Delete account</button></div>
+          </section></div>
+        )}
+
+        {tab === "users" && user?.role === "admin" && (
+          <div className="rl-page"><section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">ACCESS CONTROL</span><h2>User and role management</h2></div></div>
+            <div className="rl-table-wrap"><table className="rl-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody>
+              {users.map((account) => <tr key={account.id}><td>{account.name}</td><td>{account.email}</td><td><select value={account.role} disabled={busy} onChange={(event) => void changeRole(account.id, event.target.value as "citizen" | "worker" | "admin")}><option value="citizen">Citizen</option><option value="worker">Maintenance worker</option><option value="admin">Administrator</option></select></td></tr>)}
+              {users.length === 0 && <tr><td colSpan={3} className="rl-empty-cell">No users found.</td></tr>}
+            </tbody></table></div>
+          </section></div>
+        )}
+
+        {tab === "analytics" && user?.role === "admin" && (
+          <div className="rl-page"><section className="rl-stat-grid"><article><span>Total complaints</span><strong>{summary?.totalComplaints ?? 0}</strong></article><article><span>Registered users</span><strong>{users.length}</strong></article><article><span>Active assets</span><strong>{assets.filter((asset) => asset.active).length}</strong></article><article><span>Recurring asset records</span><strong>{recurring.length}</strong></article></section>
+            <section className="rl-card"><div className="rl-card-heading"><div><span className="rl-eyebrow">DATABASE AGGREGATES</span><h2>Recurring infrastructure problems</h2></div></div>
+              {recurring.length === 0 ? <p className="rl-empty">No recurring complaint history is recorded.</p> : <div className="rl-asset-grid">{recurring.map((item) => <article key={item.assetId}><span className="rl-eyebrow">{item.assetId}</span><h3>{item.complaintCount} complaints</h3><p>{item.reopenedCount} reopened · {item.failedVerifications} failed verifications</p><small>{item.categories.map((entry: any) => `${entry.category} (${entry.count})`).join(", ")}</small><p className="rl-recurring-reason"><strong>Why flagged:</strong> {item.reason}</p><p className="rl-recurring-reason"><strong>Suggested action:</strong> {item.recommendation}</p></article>)}</div>}
+            </section>
+          </div>
+        )}
+
+        <footer className="rl-footer"><span>RepairLoop · Report. Repair. Verify.</span><button type="button" onClick={() => void logout()}>Log out</button></footer>
       </main>
-
-      <dialog ref={editDialog} onClose={() => setEditMessage("")}>
-        <h2>Edit Profile</h2>
-        <form key={`${user?.id ?? ""}:${user?.email ?? ""}`} onSubmit={saveProfile}>
-          <label htmlFor="editProfileName">Full Name</label><input id="editProfileName" name="name" type="text" maxLength={100} defaultValue={user?.name ?? ""} required />
-          <label htmlFor="editProfileEmail">Email</label><input id="editProfileEmail" name="email" type="email" maxLength={254} defaultValue={user?.email ?? ""} required />
-          <label htmlFor="editProfileDept">Department</label><input id="editProfileDept" name="dept" type="text" maxLength={50} defaultValue={user?.dept ?? ""} required />
-          <p className={editMessage ? "error" : ""} role="status" aria-live="polite">{editMessage}</p>
-          <div className="dialog-actions"><button type="button" className="dialog-cancel-btn" onClick={() => editDialog.current?.close()}>Cancel</button><button type="submit" className="save-btn" disabled={savingProfile}>{savingProfile ? "Saving..." : "Save Changes"}</button></div>
-        </form>
-      </dialog>
-
-      <dialog ref={logoutDialog} onClose={() => setLogoutMessage("")}>
-        <h2>Log out?</h2><p>Are you sure you want to log out?</p>
-        <p className={logoutMessage ? "error" : ""} role="status" aria-live="polite">{logoutMessage}</p>
-        <div className="dialog-actions"><button type="button" className="dialog-cancel-btn" onClick={() => logoutDialog.current?.close()}>Cancel</button><button type="button" className="delete-btn" disabled={busyAction} onClick={() => void logout()}>{busyAction ? "Please wait..." : "Confirm Logout"}</button></div>
-      </dialog>
-
-      <dialog ref={deleteDialog}>
-        <h2>Delete Account</h2><p>Are you sure you want to permanently delete your account? This action cannot be undone.</p>
-        <div className="dialog-actions"><button type="button" className="dialog-cancel-btn" onClick={() => deleteDialog.current?.close()}>Cancel</button><button type="button" className="delete-btn" disabled={busyAction} onClick={() => void deleteOwnAccount()}>{busyAction ? "Deleting..." : "Confirm Delete"}</button></div>
-      </dialog>
     </div>
   );
 }

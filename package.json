@@ -10,7 +10,14 @@
     "dev:backend": "bun run --filter @vv-login/backend dev",
     "dev:frontend": "bun run --filter @vv-login/frontend dev",
     "typecheck": "bun run --filter '*' typecheck",
-    "build": "bun run --filter @vv-login/frontend build"
+    "build": "bun run --filter @vv-login/frontend build",
+    "test": "bun run --filter @vv-login/backend test"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "multer": "^2.5.0"
+  },
+  "devDependencies": {
+    "@types/multer": "^2.3.0"
+  }
 }

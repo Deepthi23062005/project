@@ -3,12 +3,14 @@ import type { ApiResponse, LoginBody, SignupBody } from "../../shared/types";
 import { apiRequest, jsonRequest } from "./api";
 
 export default function Auth() {
+  const scannedAssetId = new URLSearchParams(window.location.search).get("assetId") ?? "";
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [message, setMessage] = useState("");
   const [success, setSuccess] = useState(false);
   const [busy, setBusy] = useState(false);
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [showSignupPassword, setShowSignupPassword] = useState(false);
+  const [scannedAsset, setScannedAsset] = useState<{ assetId: string; name: string; category: string; location: string } | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -17,7 +19,17 @@ export default function Auth() {
       setSuccess(true);
       window.history.replaceState(null, "", window.location.pathname);
     }
-  });
+    if (scannedAssetId) {
+      void apiRequest<ApiResponse>(`/api/public/assets/${encodeURIComponent(scannedAssetId)}`)
+        .then((result) => {
+          if (result.asset) setScannedAsset(result.asset);
+        })
+        .catch((error) => {
+          setMessage(error instanceof Error ? error.message : "Could not load the scanned asset.");
+          setSuccess(false);
+        });
+    }
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -54,7 +66,10 @@ export default function Auth() {
           setSuccess(true);
         }, 1200);
       } else {
-        window.setTimeout(() => window.location.assign("/dashboard"), 600);
+        const destination = scannedAssetId
+          ? `/dashboard?assetId=${encodeURIComponent(scannedAssetId)}`
+          : "/dashboard";
+        window.setTimeout(() => window.location.assign(destination), 600);
       }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Cannot reach the server. Is it running?");
@@ -71,11 +86,11 @@ export default function Auth() {
 
   return (
     <main className="auth-shell">
-      <section className="auth-intro" aria-label="About VV Login">
-        <span className="auth-brand-mark" aria-hidden="true">V</span>
-        <p className="auth-kicker">WELCOME TO VV</p>
-        <h1>Your space,<br />all in one place.</h1>
-        <p>Sign in securely to manage your profile and stay connected with your account.</p>
+      <section className="auth-intro" aria-label="About RepairLoop">
+        <span className="auth-brand-mark" aria-hidden="true">RL</span>
+        <p className="auth-kicker">REPAIRLOOP</p>
+        <h1>Report it.<br />Repair it. Verify it.</h1>
+        <p>Join a community-powered system for transparent infrastructure repair and accountability.</p>
         <div className="auth-feature-list" aria-label="Account features">
           <span>Secure sign in</span>
           <span>Personal dashboard</span>
@@ -85,6 +100,11 @@ export default function Auth() {
       <section className="card auth-card">
         <h2>{mode === "login" ? "Welcome back" : "Create an account"}</h2>
         <p className="auth-subtitle">Choose an option to continue</p>
+        {scannedAsset && (
+          <p className="auth-subtitle">
+            Reporting for {scannedAsset.name} ({scannedAsset.assetId}) · {scannedAsset.category} · {scannedAsset.location}
+          </p>
+        )}
         <div className="tabs" role="tablist" aria-label="Authentication options">
           <button
             className={`tab${mode === "login" ? " active" : ""}`}
