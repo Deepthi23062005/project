@@ -65,7 +65,7 @@ describe("session cookie verification", () => {
 });
 
 describe("role authorization", () => {
-  const roles = ["citizen", "worker", "admin"];
+  const roles = ["citizen", "worker", "officer", "admin"];
 
   for (const requiredRole of roles) {
     for (const userRole of roles) {

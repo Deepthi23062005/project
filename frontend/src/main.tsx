@@ -9,7 +9,7 @@ const savedTheme = localStorage.getItem("repairloop-theme");
 document.documentElement.dataset.theme =
   savedTheme === "light" || savedTheme === "dark"
     ? savedTheme
-    : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    : "light";
 
 const isDashboard = /^\/dashboard\/?$/.test(window.location.pathname);
 document.body.classList.toggle("dashboard-page", isDashboard);

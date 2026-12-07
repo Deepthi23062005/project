@@ -7,7 +7,7 @@ export function Icon({
   name,
   size = 18,
 }: {
-  name: "grid" | "search" | "bell" | "sun" | "moon" | "menu" | "profile" | "logout" | "chevron" | "report" | "scan" | "asset" | "impact" | "map" | "complaint";
+  name: "grid" | "search" | "bell" | "sun" | "moon" | "menu" | "profile" | "logout" | "chevron" | "report" | "scan" | "asset" | "impact" | "map" | "complaint" | "building";
   size?: number;
 }) {
   const paths: Record<typeof name, ReactNode> = {
@@ -26,6 +26,7 @@ export function Icon({
     impact: <><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></>,
     map: <><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3Z" /><path d="M9 3v15M15 6v15" /></>,
     complaint: <><path d="M5 3h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-5 3V5a2 2 0 0 1 1-2Z" /><path d="M8 8h8M8 12h5" /></>,
+    building: <><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-5h6v5M9 9h.01M15 9h.01M9 12h.01M15 12h.01" /></>,
   };
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -150,15 +151,20 @@ export function CivicHeatmap({
     }).addTo(map);
 
     const bounds: L.LatLngExpression[] = [];
+    const palette = getComputedStyle(document.documentElement);
+    const danger = palette.getPropertyValue("--aura-danger").trim();
+    const warning = palette.getPropertyValue("--aura-warning").trim();
+    const accent = palette.getPropertyValue("--aura-accent").trim();
+    const text = palette.getPropertyValue("--aura-mist").trim();
     zones.forEach((zone) => {
       const position: L.LatLngExpression = [zone.latitude, zone.longitude];
       bounds.push(position);
       const radius = Math.min(1200, 300 + zone.count * 125);
       const color = zone.highPriorityCount > 0
-        ? "#ef6a5b"
+        ? danger
         : zone.repeated
-          ? "#f2c14e"
-          : "#1db954";
+          ? warning
+          : accent;
       L.circle(position, {
         radius,
         color,
@@ -169,7 +175,7 @@ export function CivicHeatmap({
 
       const marker = L.circleMarker(position, {
         radius: Math.min(18, 8 + zone.count * 2),
-        color: "#ffffff",
+        color: text,
         weight: 2,
         fillColor: color,
         fillOpacity: 0.95,

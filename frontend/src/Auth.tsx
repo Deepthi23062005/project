@@ -6,6 +6,7 @@ import { Icon, type Theme } from "./DashboardShell";
 export default function Auth() {
   const scannedAssetId = new URLSearchParams(window.location.search).get("assetId") ?? "";
   const [mode, setMode] = useState<"login" | "signup">("login");
+  const [loginAsOfficer, setLoginAsOfficer] = useState(false);
   const [message, setMessage] = useState("");
   const [success, setSuccess] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -58,6 +59,7 @@ export default function Auth() {
       : {
           email: String(values.get("email") ?? ""),
           password: String(values.get("password") ?? ""),
+          ...(loginAsOfficer ? { loginAs: "officer" as const } : {}),
         };
 
     try {
@@ -90,6 +92,7 @@ export default function Auth() {
 
   function changeMode(nextMode: "login" | "signup") {
     setMode(nextMode);
+    setLoginAsOfficer(false);
     setMessage("");
   }
 
@@ -105,17 +108,36 @@ export default function Auth() {
       </button>
       <section className="auth-intro" aria-label="About RepairLoop">
         <span className="auth-brand-mark" aria-hidden="true">RL</span>
-        <p className="auth-kicker">REPAIRLOOP</p>
+        <p className="auth-kicker">AURA 2027 / REPAIRLOOP</p>
         <h1>Report.<br />Repair.<br />Verify.<br />Prevent.</h1>
         <p>Join a community-powered system for transparent infrastructure repair and accountability.</p>
-        <div className="auth-feature-list" aria-label="Account features">
-          <span>Secure sign in</span>
-          <span>Personal dashboard</span>
+        <div className="auth-feature-list" aria-label="RepairLoop complaint lifecycle">
+          <span><i>01</i><strong>Report</strong></span>
+          <span><i>02</i><strong>Repair</strong></span>
+          <span><i>03</i><strong>Verify</strong></span>
+          <span><i>04</i><strong>Prevent</strong></span>
         </div>
+        <svg className="auth-network-art" viewBox="0 0 360 260" fill="none" aria-hidden="true">
+          <g stroke="var(--aura-dark-border)" strokeWidth="1.5">
+            <path d="M25 168 91 122l66 36 66-86 81 53" />
+            <path d="m91 122 1 77m65-41 1 83m65-169 1 87m80-34 1 114" />
+            <path d="M25 168h67l65-10 66-86 81 53" />
+            <path d="M25 168v53h67m0-22h65m1 42h65m1-24h80" />
+          </g>
+          <g stroke="var(--aura-dark-border)" strokeWidth="1.25">
+            <path d="M45 221v-28h18v28m49-22v-45h23v45m48 42v-62h23v62m48-24v-92h24v92m43 0v-52h20v52" />
+            <path d="M50 201h8m62-35h13m52 11h13m53-44h14m42 45h10" />
+          </g>
+          <circle cx="25" cy="168" r="5" fill="var(--rl-accent)" />
+          <circle cx="91" cy="122" r="4" fill="var(--rl-success)" />
+          <circle cx="157" cy="158" r="4" fill="var(--rl-info)" />
+          <circle cx="223" cy="72" r="5" fill="var(--rl-accent)" />
+          <circle cx="304" cy="125" r="4" fill="var(--rl-warning)" />
+        </svg>
       </section>
 
       <section className="card auth-card">
-        <h2>{mode === "login" ? "Welcome back" : "Create an account"}</h2>
+        <h2>{mode === "login" ? loginAsOfficer ? "Department officer sign-in" : "Welcome back" : "Create an account"}</h2>
         <p className="auth-subtitle">Choose an option to continue</p>
         {scannedAsset && (
           <p className="auth-subtitle">
@@ -141,9 +163,25 @@ export default function Auth() {
           >
             Sign Up
           </button>
+          <button
+            className={`tab${mode === "login" && loginAsOfficer ? " active" : ""}`}
+            type="button"
+            role="tab"
+            aria-selected={mode === "login" && loginAsOfficer}
+            onClick={() => {
+              setMode("login");
+              setLoginAsOfficer(true);
+              setMessage("");
+            }}
+          >
+            Officer Login
+          </button>
         </div>
 
         <form onSubmit={submit}>
+          {mode === "signup" && (
+            <p className="auth-subtitle">Public signup creates citizen accounts only. Department officer accounts must be provisioned by an administrator.</p>
+          )}
           {mode === "signup" && (
             <>
               <label htmlFor="signupName">Full Name</label>

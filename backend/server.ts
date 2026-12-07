@@ -4,7 +4,10 @@ import mongoose from "mongoose";
 import { isTrustedFrontendOrigin } from "./config";
 import authRoutes from "./routes/auth";
 import repairRoutes from "./routes/repair";
+import departmentRoutes from "./routes/departments";
+import officerRoutes from "./routes/officers";
 import User from "./models/User";
+import Department from "./models/Department";
 import { join } from "node:path";
 
 const app = express();
@@ -28,6 +31,7 @@ const corsOptions: CorsOptions = {
   methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization"],
   optionsSuccessStatus: 204,
+  preflightContinue: false,
 };
 
 app.use(cors(corsOptions));
@@ -38,6 +42,8 @@ app.use("/uploads", express.static(join(process.cwd(), "uploads"), {
 }));
 app.use("/api", authRoutes);
 app.use("/api", repairRoutes);
+app.use("/api", departmentRoutes);
+app.use("/api", officerRoutes);
 app.use("/api", (_req, res) => {
   res.status(404).json({ message: "API endpoint not found." });
 });
@@ -110,6 +116,85 @@ try {
         role: "admin",
       });
       console.log("Secure initial administrator account created.");
+    }
+  }
+  const demoOfficerEmail = process.env.DEMO_OFFICER_EMAIL?.trim().toLowerCase();
+  const demoOfficerPassword = process.env.DEMO_OFFICER_PASSWORD;
+  const demoOfficerDepartmentId = process.env.DEMO_OFFICER_DEPARTMENT_ID?.trim();
+  const demoOfficerJurisdiction = process.env.DEMO_OFFICER_JURISDICTION?.trim();
+  const demoOfficerValues = [
+    demoOfficerEmail,
+    demoOfficerPassword,
+    demoOfficerDepartmentId,
+    demoOfficerJurisdiction,
+  ];
+  if (demoOfficerValues.some(Boolean)) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("Demo officer seeding is disabled in production.");
+    }
+    if (demoOfficerValues.some((value) => !value)) {
+      throw new Error("Set all DEMO_OFFICER_* values together, or leave all of them unset.");
+    }
+    if (
+      !demoOfficerEmail ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(demoOfficerEmail) ||
+      !demoOfficerPassword ||
+      demoOfficerPassword.length < 16 ||
+      !demoOfficerDepartmentId ||
+      !/^[0-9a-fA-F]{24}$/.test(demoOfficerDepartmentId) ||
+      !demoOfficerJurisdiction ||
+      demoOfficerJurisdiction.length > 120
+    ) {
+      throw new Error("Demo officer setup requires a valid email, 16-character password, department ID, and jurisdiction.");
+    }
+    const department = await Department.findOne({
+      _id: demoOfficerDepartmentId,
+      active: true,
+      isDemonstration: { $ne: true },
+    });
+    if (
+      !department ||
+      !department.jurisdictionVerifiedAt ||
+      !department.jurisdictionVerificationEvidence?.trim() ||
+      ![department.cityTaluk, department.district].some(
+        (scope) => scope.toLocaleLowerCase() === demoOfficerJurisdiction.toLocaleLowerCase()
+      )
+    ) {
+      throw new Error("Demo officer department must be active and have verified jurisdiction matching DEMO_OFFICER_JURISDICTION.");
+    }
+    const existingDemo = await User.findOne({ email: demoOfficerEmail });
+    if (existingDemo) {
+      if (
+        existingDemo.role !== "officer" ||
+        existingDemo.isDemoAccount !== true ||
+        existingDemo.active === false ||
+        existingDemo.departmentId?.toString() !== department._id.toString() ||
+        existingDemo.jurisdiction?.toLocaleLowerCase() !== demoOfficerJurisdiction.toLocaleLowerCase()
+      ) {
+        throw new Error("DEMO_OFFICER_EMAIL belongs to an incompatible account; refusing to alter it.");
+      }
+      if (!department.authorizedOfficers.some((id) => id.toString() === existingDemo._id.toString())) {
+        department.authorizedOfficers.push(existingDemo._id);
+      }
+      await department.save();
+      console.log("Configured existing DEMO officer account for local presentation.");
+    } else {
+      const demoOfficer = await User.create({
+        name: "DEMO Department Officer",
+        email: demoOfficerEmail,
+        dept: department.name,
+        password: await Bun.password.hash(demoOfficerPassword),
+        role: "officer",
+        departmentId: department._id,
+        jurisdiction: demoOfficerJurisdiction,
+        active: true,
+        isDemoAccount: true,
+      });
+      if (!department.authorizedOfficers.some((id) => id.toString() === demoOfficer._id.toString())) {
+        department.authorizedOfficers.push(demoOfficer._id);
+      }
+      await department.save();
+      console.log("Secure DEMO officer account created for local presentation.");
     }
   }
   console.log("Connected to MongoDB");

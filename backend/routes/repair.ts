@@ -8,8 +8,11 @@ import multer from "multer";
 import User from "../models/User";
 import Asset from "../models/Asset";
 import Complaint from "../models/Complaint";
+import Department from "../models/Department";
 import { requireAuthenticated, requireRole } from "../middleware/auth";
 import { isTrustedFrontendOrigin } from "../config";
+import { getActiveOfficerContext } from "../lib/officerAccess";
+import { locationMatchesJurisdiction, matchDepartments } from "../lib/departmentMatching";
 
 const router = Router();
 const uploadDirectory = join(process.cwd(), "uploads");
@@ -38,11 +41,99 @@ function publicComplaint(item: any) {
   const complaint = item.toObject ? item.toObject() : { ...item };
   const supportCount = complaint.supporters?.length ?? 0;
   delete complaint.supporters;
+  if (complaint.departmentRouting) {
+    delete complaint.departmentRouting.assignedBy;
+    delete complaint.departmentRouting.officerAssignedBy;
+    delete complaint.departmentRouting.departmentResponseBy;
+  }
+  for (const key of ["suggestedDepartment", "assignedDepartment"] as const) {
+    const department = complaint.departmentRouting?.[key];
+    if (!department || typeof department !== "object" || !("_id" in department)) continue;
+    const safeDepartment = department.toObject ? department.toObject() : { ...department };
+    const verified = Boolean(
+      safeDepartment.contactVerifiedAt && safeDepartment.contactVerificationEvidence?.trim()
+    );
+    const jurisdictionVerified = Boolean(
+      safeDepartment.jurisdictionVerifiedAt && safeDepartment.jurisdictionVerificationEvidence?.trim()
+    );
+    delete safeDepartment.contactVerifiedBy;
+    delete safeDepartment.jurisdictionVerifiedBy;
+    delete safeDepartment.authorizedOfficers;
+    delete safeDepartment.contactVerificationEvidence;
+    delete safeDepartment.jurisdictionVerificationEvidence;
+    if (!verified) {
+      delete safeDepartment.officialWebsite;
+      delete safeDepartment.contactPhone;
+      delete safeDepartment.contactEmail;
+    }
+    safeDepartment.contactDetailsVerified = verified;
+    safeDepartment.jurisdictionVerified = jurisdictionVerified;
+    complaint.departmentRouting[key] = safeDepartment;
+  }
   return { ...complaint, supportCount };
 }
 
 function validObjectId(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-fA-F]{24}$/.test(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function referencedId(value: unknown): string | null {
+  if (!value) return null;
+  if (typeof value === "object" && "_id" in value) {
+    return String((value as { _id: unknown })._id);
+  }
+  return String(value);
+}
+
+async function getOfficerScopedComplaints(userId: string): Promise<any[]> {
+  const context = await getActiveOfficerContext(userId);
+  if (!context) return [];
+  const complaints = await Complaint.find({
+    "departmentRouting.assignedDepartment": context.department._id,
+    worker: null,
+  })
+    .populate("citizen", "name")
+    .populate("worker", "name")
+    .populate("departmentRouting.suggestedDepartment")
+    .populate("departmentRouting.assignedDepartment")
+    .populate("departmentRouting.assignedOfficer", "name dept role active")
+    .populate("officerResponses.officer", "name dept role")
+    .sort({ createdAt: -1 })
+    .lean();
+  return complaints.filter((complaint) =>
+    matchDepartments(complaint.category, complaint.location, [context.department]).length > 0 &&
+    locationMatchesJurisdiction(complaint.location, context.officer.jurisdiction ?? "")
+  );
+}
+
+async function getOfficerScopedComplaint(userId: string, complaintId: string) {
+  const context = await getActiveOfficerContext(userId);
+  if (!context) return null;
+  const complaint = await Complaint.findOne({
+    _id: complaintId,
+    "departmentRouting.assignedDepartment": context.department._id,
+    worker: null,
+    $or: [
+      { "departmentRouting.assignedOfficer": context.officer._id },
+      { "departmentRouting.assignedOfficer": null },
+    ],
+  })
+    .populate("departmentRouting.assignedDepartment")
+    .populate("departmentRouting.assignedOfficer", "name dept role active")
+    .populate("officerResponses.officer", "name dept role")
+    .exec();
+  if (
+    !complaint ||
+    !matchDepartments(complaint.category, complaint.location, [context.department]).length ||
+    !locationMatchesJurisdiction(complaint.location, context.officer.jurisdiction ?? "")
+  ) {
+    return null;
+  }
+  return { complaint, context };
 }
 
 async function hasValidImageSignature(file: Express.Multer.File): Promise<boolean> {
@@ -112,7 +203,7 @@ function parseAssetInput(value: unknown) {
   };
 }
 
-const unresolvedStatuses = ["Submitted", "Assigned", "In Progress", "Awaiting Verification", "Reopened"] as const;
+const unresolvedStatuses = ["Submitted", "Assigned", "Acknowledged", "In Progress", "Awaiting Verification", "Reopened"] as const;
 
 function descriptionSimilarity(left: string, right: string): number {
   const words = (value: string) => new Set(value.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []);
@@ -294,7 +385,7 @@ router.post(
   requireRole("citizen"),
   upload.single("photograph"),
   async (req: Request, res: Response) => {
-    const { title, description, category, assetId, location } = req.body;
+    const { title, description, category, assetId, location, departmentId } = req.body;
     if ([title, description, category, location].some((value) => typeof value !== "string" || !value.trim())) {
       res.status(400).json({ message: "Title, description, category, and location are required." });
       return;
@@ -319,6 +410,16 @@ router.post(
     }
     const complaintCategory = asset?.category ?? category.trim();
     const complaintLocation = asset?.location ?? location.trim();
+    const departmentCandidates = await Department.find({ active: true }).lean();
+    const departmentMatches = matchDepartments(complaintCategory, complaintLocation, departmentCandidates);
+    const selectedMatch = departmentId
+      ? departmentMatches.find(({ department }) => department._id.toString() === departmentId)
+      : departmentMatches[0];
+    if (departmentId && !selectedMatch) {
+      unlinkSync(req.file.path);
+      res.status(400).json({ message: "The selected department does not match this complaint category and location." });
+      return;
+    }
 
     const unresolved = await Complaint.find({
       status: { $nin: ["Verified", "Closed"] },
@@ -339,6 +440,15 @@ router.post(
       location: complaintLocation,
       photograph: photoUrl,
       citizen: actorId,
+      ...(selectedMatch ? {
+        departmentRouting: {
+          suggestedDepartment: new Types.ObjectId(selectedMatch.department._id.toString()),
+          suggestionReason: selectedMatch.reason,
+          suggestedAt: new Date(),
+          suggestionSource: departmentId ? "citizen-selected" : "automatic",
+          assignmentStatus: "Suggested",
+        },
+      } : {}),
       history: [{ status: "Submitted", actorId, note: "Complaint submitted" }],
     });
     res.status(201).json({
@@ -359,21 +469,514 @@ router.post(
 
 router.get("/complaints", requireAuthenticated, async (req, res) => {
   const role = req.authenticatedUserRole;
+  if (role === "officer") {
+    const complaints = await getOfficerScopedComplaints(req.authenticatedUserId!);
+    res.json({
+      message: "Department complaints loaded.",
+      complaints: complaints.map(publicComplaint),
+    });
+    return;
+  }
   const query: any = {};
   if (role === "citizen") query.citizen = req.authenticatedUserId;
   if (role === "worker") query.worker = req.authenticatedUserId;
-  const complaints = await Complaint.find(query).populate("citizen worker", "name email role").sort({ createdAt: -1 }).lean();
+  const complaints = await Complaint.find(query)
+    .populate("citizen worker", "name email role")
+    .populate("departmentRouting.suggestedDepartment")
+    .populate("departmentRouting.assignedDepartment")
+    .populate("departmentRouting.assignedOfficer", "name dept role active")
+    .populate("officerResponses.officer", "name dept role")
+    .sort({ createdAt: -1 })
+    .lean();
   res.json({
     message: "Complaints loaded.",
-    complaints: complaints.map((item) => {
-      const { supporters, ...privateSafeComplaint } = item;
-      return { ...privateSafeComplaint, supportCount: supporters?.length ?? 0 };
-    }),
+    complaints: complaints.map(publicComplaint),
   });
+});
+
+router.get("/officer/dashboard", requireAuthenticated, requireRole("officer"), async (req, res) => {
+  const complaints = await getOfficerScopedComplaints(req.authenticatedUserId!);
+  const now = Date.now();
+  const unresolved = complaints.filter((complaint) => !["Verified", "Closed"].includes(complaint.status));
+  res.json({
+    message: "Department officer dashboard loaded.",
+    officerDashboard: {
+      total: complaints.length,
+      awaitingAcknowledgement: complaints.filter((complaint) =>
+        ["Submitted", "Assigned"].includes(complaint.status)
+      ).length,
+      inProgress: complaints.filter((complaint) => complaint.status === "In Progress").length,
+      awaitingVerification: complaints.filter((complaint) => complaint.status === "Awaiting Verification").length,
+      resolved: complaints.filter((complaint) => ["Verified", "Closed"].includes(complaint.status)).length,
+      overdue: unresolved.filter((complaint) =>
+        complaint.deadline && new Date(complaint.deadline).getTime() < now
+      ).length,
+    },
+  });
+});
+
+router.post("/complaints/:id/officer/acknowledge", requireAuthenticated, requireRole("officer"), async (req, res) => {
+  const { id } = req.params;
+  const body = req.body as Record<string, unknown> | null;
+  const message = isRecord(body) && Object.keys(body).length === 1 ? body.message : undefined;
+  if (!validObjectId(id) || typeof message !== "string" || !message.trim() || message.trim().length > 2000) {
+    res.status(400).json({ message: "Provide a valid complaint ID and acknowledgement message of 1 to 2,000 characters." });
+    return;
+  }
+  const result = await getOfficerScopedComplaint(req.authenticatedUserId!, id);
+  if (!result) {
+    res.status(404).json({ message: "Complaint is not assigned to your department and jurisdiction." });
+    return;
+  }
+  const { complaint, context } = result;
+  if (!["Submitted", "Assigned"].includes(complaint.status)) {
+    res.status(409).json({ message: `This complaint cannot be acknowledged from ${complaint.status}.` });
+    return;
+  }
+  if (
+    referencedId(complaint.departmentRouting.assignedOfficer) &&
+    referencedId(complaint.departmentRouting.assignedOfficer) !== context.officer._id.toString()
+  ) {
+    res.status(409).json({ message: "This complaint has already been assigned to another officer." });
+    return;
+  }
+  const now = new Date();
+  const acknowledgement = {
+    officer: context.officer._id,
+    kind: "acknowledgement" as const,
+    message: message.trim(),
+    at: now,
+  };
+  const historyEntry = {
+    status: "Acknowledged",
+    actorId: context.officer._id,
+    note: message.trim(),
+    at: now,
+  };
+  if (!referencedId(complaint.departmentRouting.assignedOfficer)) {
+    const claim = await Complaint.updateOne(
+      {
+        _id: complaint._id,
+        "departmentRouting.assignedDepartment": context.department._id,
+        "departmentRouting.assignedOfficer": null,
+        status: { $in: ["Submitted", "Assigned"] },
+      },
+      {
+        $set: {
+          "departmentRouting.assignedOfficer": context.officer._id,
+          "departmentRouting.officerAssignedBy": context.officer._id,
+          "departmentRouting.officerAssignedAt": now,
+          status: "Acknowledged",
+        },
+        $push: {
+          officerResponses: acknowledgement,
+          history: historyEntry,
+        },
+      }
+    );
+    if (claim.modifiedCount !== 1) {
+      res.status(409).json({ message: "Another officer or administrator updated this assignment. Refresh the complaint and try again." });
+      return;
+    }
+    const updated = await Complaint.findById(complaint._id)
+      .populate("departmentRouting.assignedDepartment")
+      .populate("departmentRouting.assignedOfficer", "name dept role active")
+      .populate("officerResponses.officer", "name dept role")
+      .lean();
+    if (!updated) {
+      res.status(500).json({ message: "Complaint was claimed but could not be reloaded. Refresh the complaint list." });
+      return;
+    }
+    res.json({
+      message: "Complaint acknowledged.",
+      complaint: publicComplaint(updated),
+    });
+    return;
+  }
+  complaint.departmentRouting.assignedOfficer = context.officer._id;
+  complaint.departmentRouting.officerAssignedBy = complaint.departmentRouting.officerAssignedBy ?? context.officer._id;
+  complaint.departmentRouting.officerAssignedAt = complaint.departmentRouting.officerAssignedAt ?? now;
+  complaint.status = "Acknowledged";
+  complaint.officerResponses.push(acknowledgement);
+  complaint.history.push(historyEntry);
+  await complaint.save();
+  res.json({ message: "Complaint acknowledged.", complaint: publicComplaint(complaint) });
+});
+
+router.post("/complaints/:id/officer/responses", requireAuthenticated, requireRole("officer"), async (req, res) => {
+  const { id } = req.params;
+  const body = req.body as Record<string, unknown> | null;
+  const message = isRecord(body) && Object.keys(body).length === 1 ? body.message : undefined;
+  if (!validObjectId(id) || typeof message !== "string" || !message.trim() || message.trim().length > 2000) {
+    res.status(400).json({ message: "Provide a valid complaint ID and response of 1 to 2,000 characters." });
+    return;
+  }
+  const result = await getOfficerScopedComplaint(req.authenticatedUserId!, id);
+  if (!result) {
+    res.status(404).json({ message: "Complaint is not assigned to your department and jurisdiction." });
+    return;
+  }
+  const { complaint, context } = result;
+  if (
+    referencedId(complaint.departmentRouting.assignedOfficer) !== context.officer._id.toString() ||
+    !["Acknowledged", "In Progress", "Awaiting Verification", "Reopened"].includes(complaint.status)
+  ) {
+    res.status(409).json({ message: "Acknowledge this complaint before sending an officer response." });
+    return;
+  }
+  const now = new Date();
+  complaint.officerResponses.push({
+    officer: context.officer._id,
+    kind: "response",
+    message: message.trim(),
+    at: now,
+  });
+  complaint.history.push({
+    status: complaint.status,
+    actorId: context.officer._id,
+    note: message.trim(),
+  });
+  await complaint.save();
+  res.json({ message: "Officer response sent.", complaint: publicComplaint(complaint) });
+});
+
+router.patch(
+  "/complaints/:id/officer/progress",
+  requireAuthenticated,
+  requireRole("officer"),
+  upload.fields([{ name: "beforePhotos", maxCount: 5 }, { name: "afterPhotos", maxCount: 5 }]),
+  async (req: Request, res: Response) => {
+    const { id } = req.params;
+    const { status, note } = req.body;
+    const files = req.files as Record<string, Express.Multer.File[]> | undefined;
+    const beforePhotos = files?.beforePhotos ?? [];
+    const afterPhotos = files?.afterPhotos ?? [];
+    const uploadedFiles = [...beforePhotos, ...afterPhotos];
+    if (!(await Promise.all(uploadedFiles.map(hasValidImageSignature))).every(Boolean)) {
+      discardUploads(uploadedFiles);
+      res.status(400).json({ message: "One or more uploaded files are not valid JPEG, PNG, or WebP photographs." });
+      return;
+    }
+    if (!validObjectId(id)) {
+      discardUploads(uploadedFiles);
+      res.status(400).json({ message: "Invalid complaint ID." });
+      return;
+    }
+    const result = await getOfficerScopedComplaint(req.authenticatedUserId!, id);
+    if (!result) {
+      discardUploads(uploadedFiles);
+      res.status(404).json({ message: "Complaint is not assigned to your department and jurisdiction." });
+      return;
+    }
+    const { complaint, context } = result;
+    if (referencedId(complaint.departmentRouting.assignedOfficer) !== context.officer._id.toString()) {
+      discardUploads(uploadedFiles);
+      res.status(403).json({ message: "Acknowledge and claim this complaint before updating its progress." });
+      return;
+    }
+    if (!["In Progress", "Awaiting Verification"].includes(status)) {
+      discardUploads(uploadedFiles);
+      res.status(400).json({ message: "Officers may set In Progress or Awaiting Verification." });
+      return;
+    }
+    if (status === "Awaiting Verification" && (!beforePhotos.length || !afterPhotos.length)) {
+      discardUploads(uploadedFiles);
+      res.status(400).json({ message: "Upload at least one before-repair and one after-repair photograph." });
+      return;
+    }
+    if (typeof note !== "string" || !note.trim() || note.trim().length > 2000) {
+      discardUploads(uploadedFiles);
+      res.status(400).json({ message: "A progress note of 1 to 2,000 characters is required." });
+      return;
+    }
+    const allowed =
+      (status === "In Progress" && ["Acknowledged", "In Progress", "Reopened"].includes(complaint.status)) ||
+      (status === "Awaiting Verification" && complaint.status === "In Progress");
+    if (!allowed) {
+      discardUploads(uploadedFiles);
+      res.status(409).json({ message: `Cannot move this complaint from ${complaint.status}.` });
+      return;
+    }
+
+    const beforeUrls = beforePhotos.map((file) => `/uploads/${file.filename}`);
+    const afterUrls = afterPhotos.map((file) => `/uploads/${file.filename}`);
+    const now = new Date();
+    complaint.status = status;
+    complaint.beforeRepairPhotos.push(...beforeUrls);
+    complaint.afterRepairPhotos.push(...afterUrls);
+    complaint.evidencePhotos.push(...beforeUrls, ...afterUrls);
+    complaint.officerResponses.push({
+      officer: context.officer._id,
+      kind: "progress",
+      message: note.trim(),
+      at: now,
+      beforePhotos: beforeUrls,
+      afterPhotos: afterUrls,
+    });
+    complaint.history.push({ status, actorId: context.officer._id, note: note.trim() });
+    await complaint.save();
+    res.json({
+      message: status === "Awaiting Verification"
+        ? "Repair submitted for citizen verification."
+        : "Officer progress updated.",
+      complaint: publicComplaint(complaint),
+    });
+  }
+);
+
+router.patch("/complaints/:id/department", requireAuthenticated, requireRole("admin"), async (req, res) => {
+  const { id } = req.params;
+  const body = req.body as Record<string, unknown> | null;
+  if (!validObjectId(id)) {
+    res.status(400).json({ message: "Invalid complaint ID." });
+    return;
+  }
+  if (!isTrustedFrontendOrigin(req.get("origin"))) {
+    res.status(403).json({ message: "The request origin could not be verified." });
+    return;
+  }
+  if (
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body) ||
+    Object.keys(body).length !== 1 ||
+    !("departmentId" in body) ||
+    (body.departmentId !== null && !validObjectId(body.departmentId))
+  ) {
+    res.status(400).json({ message: "Provide a valid department ID or null to clear the internal assignment." });
+    return;
+  }
+
+  const complaint = await Complaint.findById(id);
+  if (!complaint) {
+    res.status(404).json({ message: "Complaint not found." });
+    return;
+  }
+
+  if (body.departmentId === null) {
+    complaint.departmentRouting.assignedOfficer = undefined;
+    complaint.departmentRouting.officerAssignedBy = undefined;
+    complaint.departmentRouting.officerAssignedAt = undefined;
+    complaint.departmentRouting.assignedDepartment = undefined;
+    complaint.departmentRouting.assignedBy = undefined;
+    complaint.departmentRouting.assignedAt = undefined;
+    complaint.departmentRouting.assignmentStatus = complaint.departmentRouting.suggestedDepartment
+      ? "Suggested"
+      : "Not Suggested";
+    if (complaint.status === "Assigned" || complaint.status === "Acknowledged") {
+      complaint.status = complaint.worker ? "Assigned" : "Submitted";
+    }
+    complaint.history.push({
+      status: complaint.status,
+      actorId: req.authenticatedUserId!,
+      note: "Internal department assignment cleared.",
+    });
+  } else {
+    const department = await Department.findOne({
+      _id: body.departmentId,
+      active: true,
+      isDemonstration: { $ne: true },
+    }).lean();
+    if (!department) {
+      res.status(404).json({ message: "Active verified department not found." });
+      return;
+    }
+    if (!department.jurisdictionVerifiedAt || !department.jurisdictionVerificationEvidence?.trim()) {
+      res.status(409).json({ message: "Verify the department jurisdiction before assigning complaints." });
+      return;
+    }
+    const matches = matchDepartments(complaint.category, complaint.location, [department]);
+    if (!matches.length) {
+      res.status(400).json({ message: "The department does not match this complaint category and location." });
+      return;
+    }
+    if (
+      complaint.departmentRouting.assignedDepartment?.toString() !== department._id.toString()
+    ) {
+      complaint.departmentRouting.assignedOfficer = undefined;
+      complaint.departmentRouting.officerAssignedBy = undefined;
+      complaint.departmentRouting.officerAssignedAt = undefined;
+    }
+    complaint.departmentRouting.assignedDepartment = department._id;
+    complaint.departmentRouting.assignedBy = new Types.ObjectId(req.authenticatedUserId);
+    complaint.departmentRouting.assignedAt = new Date();
+    complaint.departmentRouting.assignmentStatus = "Internally Assigned";
+    if (complaint.status === "Submitted") complaint.status = "Assigned";
+    complaint.history.push({
+      status: complaint.status,
+      actorId: req.authenticatedUserId!,
+      note: `Internally assigned to ${department.name}; not submitted to the government department.`,
+    });
+  }
+  await complaint.save();
+  const updated = await Complaint.findById(complaint._id)
+    .populate("departmentRouting.suggestedDepartment")
+    .populate("departmentRouting.assignedDepartment")
+    .populate("departmentRouting.assignedOfficer", "name dept role active")
+    .lean();
+  res.json({ message: "Internal department routing updated.", complaint: updated ? publicComplaint(updated) : publicComplaint(complaint) });
+});
+
+router.patch("/complaints/:id/officer-assignment", requireAuthenticated, requireRole("admin"), async (req, res) => {
+  const { id } = req.params;
+  const body = req.body as Record<string, unknown> | null;
+  const officerId = isRecord(body) && Object.keys(body).length === 1 ? body.officerId : undefined;
+  if (!validObjectId(id) || (officerId !== null && !validObjectId(officerId))) {
+    res.status(400).json({ message: "Provide a valid complaint ID and officer ID, or null to clear the officer assignment." });
+    return;
+  }
+  if (!isTrustedFrontendOrigin(req.get("origin"))) {
+    res.status(403).json({ message: "The request origin could not be verified." });
+    return;
+  }
+  const complaint = await Complaint.findById(id);
+  if (!complaint) {
+    res.status(404).json({ message: "Complaint not found." });
+    return;
+  }
+  if (["Awaiting Verification", "Verified", "Closed"].includes(complaint.status)) {
+    res.status(409).json({ message: "Officer assignment cannot be changed while citizen verification is pending or after resolution." });
+    return;
+  }
+  if (!complaint.departmentRouting.assignedDepartment) {
+    res.status(409).json({ message: "Assign the complaint to a verified department before assigning an officer." });
+    return;
+  }
+  if (complaint.worker) {
+    res.status(409).json({ message: "This complaint is assigned to a maintenance worker. Clear that assignment before assigning a department officer." });
+    return;
+  }
+  const departmentId = complaint.departmentRouting.assignedDepartment.toString();
+  const department = await Department.findOne({
+    _id: departmentId,
+    active: true,
+    isDemonstration: { $ne: true },
+  }).lean();
+  if (!department?.jurisdictionVerifiedAt || !department.jurisdictionVerificationEvidence?.trim()) {
+    res.status(409).json({ message: "The assigned department must have a verified jurisdiction." });
+    return;
+  }
+
+  if (officerId === null) {
+    complaint.departmentRouting.assignedOfficer = undefined;
+    complaint.departmentRouting.officerAssignedBy = undefined;
+    complaint.departmentRouting.officerAssignedAt = undefined;
+    if (complaint.status === "Acknowledged") complaint.status = "Assigned";
+    complaint.history.push({
+      status: complaint.status,
+      actorId: req.authenticatedUserId!,
+      note: "Department officer assignment cleared.",
+    });
+  } else {
+    const officer = await User.findOne({
+      _id: officerId,
+      role: "officer",
+      active: true,
+      departmentId: department._id,
+      jurisdiction: { $in: [department.cityTaluk, department.district] },
+    }).lean();
+    if (
+      !officer ||
+      !Array.isArray(department.authorizedOfficers) ||
+      !department.authorizedOfficers.some((authorized) => authorized.toString() === officer._id.toString())
+    ) {
+      res.status(409).json({ message: "Select an active officer authorized for this department and jurisdiction." });
+      return;
+    }
+    if (
+      !matchDepartments(complaint.category, complaint.location, [department]).length ||
+      !locationMatchesJurisdiction(complaint.location, officer.jurisdiction ?? "")
+    ) {
+      res.status(409).json({ message: "This officer's authorized jurisdiction does not match the complaint." });
+      return;
+    }
+    complaint.departmentRouting.assignedOfficer = officer._id;
+    complaint.departmentRouting.officerAssignedBy = new Types.ObjectId(req.authenticatedUserId);
+    complaint.departmentRouting.officerAssignedAt = new Date();
+    if (complaint.status === "Submitted" || complaint.status === "Acknowledged") {
+      complaint.status = "Assigned";
+    }
+    complaint.history.push({
+      status: complaint.status,
+      actorId: req.authenticatedUserId!,
+      note: `Internally assigned to department officer ${officer.name}.`,
+    });
+  }
+  await complaint.save();
+  const updated = await Complaint.findById(complaint._id)
+    .populate("departmentRouting.suggestedDepartment")
+    .populate("departmentRouting.assignedDepartment")
+    .populate("departmentRouting.assignedOfficer", "name dept role active")
+    .populate("officerResponses.officer", "name dept role")
+    .lean();
+  res.json({
+    message: officerId ? "Complaint assigned to a department officer." : "Officer assignment cleared.",
+    complaint: updated ? publicComplaint(updated) : publicComplaint(complaint),
+  });
+});
+
+router.patch("/complaints/:id/department-response", requireAuthenticated, requireRole("admin"), async (req, res) => {
+    const { id } = req.params;
+    const body = req.body as Record<string, unknown> | null;
+    if (!validObjectId(id)) {
+      res.status(400).json({ message: "Invalid complaint ID." });
+      return;
+    }
+    if (!isTrustedFrontendOrigin(req.get("origin"))) {
+      res.status(403).json({ message: "The request origin could not be verified." });
+      return;
+    }
+    if (
+      !body ||
+      typeof body !== "object" ||
+      Array.isArray(body) ||
+      Object.keys(body).length !== 1 ||
+      typeof body.response !== "string" ||
+      body.response.trim().length > 2000
+    ) {
+      res.status(400).json({ message: "Provide a department response of up to 2,000 characters, or an empty string to clear it." });
+      return;
+    }
+    const complaint = await Complaint.findById(id);
+    if (!complaint) {
+      res.status(404).json({ message: "Complaint not found." });
+      return;
+    }
+    const response = body.response.trim();
+    complaint.departmentRouting.departmentResponse = response || undefined;
+    complaint.departmentRouting.departmentResponseAt = response ? new Date() : undefined;
+    complaint.departmentRouting.departmentResponseBy = response
+      ? new Types.ObjectId(req.authenticatedUserId)
+      : undefined;
+    complaint.history.push({
+      status: complaint.status,
+      actorId: req.authenticatedUserId!,
+      note: response ? "A department response was recorded by an administrator." : "The recorded department response was cleared.",
+    });
+    await complaint.save();
+    res.json({ message: response ? "Department response recorded." : "Department response cleared.", complaint: publicComplaint(complaint) });
 });
 
 router.get("/notifications", requireAuthenticated, async (req, res) => {
   const role = req.authenticatedUserRole;
+  if (role === "officer") {
+    const complaints = await getOfficerScopedComplaints(req.authenticatedUserId!);
+    const notifications = complaints
+      .flatMap((complaint) =>
+        complaint.history.map((entry: any) => ({
+          id: `${complaint._id}:${entry._id}`,
+          complaintId: complaint._id,
+          complaintTitle: complaint.title,
+          status: entry.status,
+          message: entry.note,
+          createdAt: entry.at,
+        }))
+      )
+      .sort((left: any, right: any) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime())
+      .slice(0, 100);
+    res.json({ message: "Department complaint updates loaded.", notifications });
+    return;
+  }
   const query: Record<string, unknown> = {};
   if (role === "citizen") query.citizen = req.authenticatedUserId;
   if (role === "worker") query.worker = req.authenticatedUserId;
@@ -398,7 +1001,7 @@ router.get("/notifications", requireAuthenticated, async (req, res) => {
   res.json({ message: "Complaint updates loaded.", notifications });
 });
 
-router.get("/heatmap", requireAuthenticated, async (req, res) => {
+router.get("/heatmap", requireAuthenticated, requireRole("admin", "worker", "citizen"), async (req, res) => {
   const category = typeof req.query.category === "string" ? req.query.category.trim() : "";
   const status = typeof req.query.status === "string" ? req.query.status.trim() : "";
   const severity = typeof req.query.severity === "string" ? req.query.severity.trim().toLowerCase() : "";
@@ -666,7 +1269,7 @@ router.get("/analytics/dashboard", requireAuthenticated, requireRole("admin", "w
   const statusCounts = Object.fromEntries(statusGroups.map((item) => [item._id, item.count]));
   const total = statusGroups.reduce((sum, item) => sum + item.count, 0);
   const resolved = resolvedStatuses.reduce((sum, status) => sum + (statusCounts[status] ?? 0), 0);
-  const pending = ["Submitted", "Assigned", "Reopened"].reduce((sum, status) => sum + (statusCounts[status] ?? 0), 0);
+  const pending = ["Submitted", "Assigned", "Acknowledged", "Reopened"].reduce((sum, status) => sum + (statusCounts[status] ?? 0), 0);
   const inProgress = ["In Progress", "Awaiting Verification"].reduce((sum, status) => sum + (statusCounts[status] ?? 0), 0);
   const overdueCount = overdueResult[0]?.count ?? 0;
   const monthCounts = (groups: Array<{ _id: string; count: number }>) =>
@@ -764,6 +1367,10 @@ router.patch("/complaints/:id/assign", requireAuthenticated, requireRole("admin"
   const complaint = await Complaint.findById(id);
   if (!complaint) {
     res.status(404).json({ message: "Complaint not found." });
+    return;
+  }
+  if (complaint.departmentRouting.assignedOfficer) {
+    res.status(409).json({ message: "This complaint is assigned to a department officer. Clear that assignment before assigning a maintenance worker." });
     return;
   }
   complaint.worker = worker._id;

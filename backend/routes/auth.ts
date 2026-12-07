@@ -6,6 +6,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { isTrustedFrontendOrigin } from "../config";
+import { getActiveOfficerContext } from "../lib/officerAccess";
+import Department from "../models/Department";
 import User from "../models/User";
 import type { ApiResponse, LoginBody, ProfileUpdateBody, SignupBody } from "../../shared/types";
 
@@ -106,10 +108,18 @@ async function requireAuthenticated(
   }
 
   try {
-    const userExists = await User.exists({ _id: userId });
-    if (!userExists) {
+    const user = await User.findById(userId).select("role active").lean();
+    if (!user) {
       res.clearCookie(sessionCookieName, cookieOptions);
       res.status(401).json({ message: "Your session is no longer valid. Please login again." });
+      return;
+    }
+    if (user.active === false) {
+      res.status(403).json({ message: "This account has been deactivated. Contact an administrator." });
+      return;
+    }
+    if (user.role === "officer" && !(await getActiveOfficerContext(userId))) {
+      res.status(403).json({ message: "Your officer account is not linked to an active, verified department jurisdiction." });
       return;
     }
 
@@ -138,13 +148,17 @@ async function requireAdmin(
   }
 
   try {
-    const user = await User.findById(userId).select("role").exec();
+    const user = await User.findById(userId).select("role active").exec();
     if (!user) {
       res.status(401).json({ message: "Your session is no longer valid. Please login again." });
       return;
     }
     if (user.role !== "admin") {
       res.status(403).json({ message: "Only an authorized admin can manage accounts." });
+      return;
+    }
+    if (user.active === false) {
+      res.status(403).json({ message: "This account has been deactivated." });
       return;
     }
     next();
@@ -231,11 +245,15 @@ router.post(
   "/login",
   async (req: Request<{}, ApiResponse, Partial<LoginBody>>, res: Response<ApiResponse>) => {
     try {
-      const { email, password } = req.body;
+      const { email, password, loginAs } = req.body;
 
       // 1. Check that both fields are filled
       if (!email || !password) {
         res.status(400).json({ message: "Please enter email and password." });
+        return;
+      }
+      if (loginAs !== undefined && loginAs !== "officer") {
+        res.status(400).json({ message: "The selected sign-in option is invalid." });
         return;
       }
       if (!isAuthConfigured()) {
@@ -258,6 +276,23 @@ router.post(
         res.status(401).json({ message: "Invalid email or password." });
         return;
       }
+      if (user.active === false) {
+        res.status(403).json({ message: "This account has been deactivated. Contact an administrator." });
+        return;
+      }
+      if (user.role === "officer") {
+        if (loginAs !== "officer") {
+          res.status(403).json({ message: "Choose Department Officer sign-in to access this account." });
+          return;
+        }
+        if (!(await getActiveOfficerContext(user._id.toString()))) {
+          res.status(403).json({ message: "This officer account is not linked to an active, verified department jurisdiction." });
+          return;
+        }
+      } else if (loginAs === "officer") {
+        res.status(401).json({ message: "Invalid email or password." });
+        return;
+      }
 
       res.cookie(sessionCookieName, createSessionToken(user._id.toString()), {
         ...cookieOptions,
@@ -274,6 +309,10 @@ router.post(
           dept: user.dept,
           role: user.role,
           isAdmin: user.role === "admin",
+          departmentId: user.departmentId?.toString(),
+          jurisdiction: user.jurisdiction,
+          isDemoAccount: user.isDemoAccount,
+          active: user.active,
         },
       });
     } catch (err) {
@@ -298,7 +337,7 @@ router.get("/profile", requireAuthenticated, async (req, res: Response<ApiRespon
   }
 
   try {
-    const user = await User.findById(userId).select("_id name email dept role").exec();
+    const user = await User.findById(userId).select("_id name email dept role departmentId jurisdiction isDemoAccount active").exec();
     if (!user) {
       res.clearCookie(sessionCookieName, cookieOptions);
       res.status(401).json({ message: "Your account no longer exists. Please login again." });
@@ -313,6 +352,10 @@ router.get("/profile", requireAuthenticated, async (req, res: Response<ApiRespon
         dept: user.dept,
         role: user.role,
         isAdmin: user.role === "admin",
+        departmentId: user.departmentId?.toString(),
+        jurisdiction: user.jurisdiction,
+        isDemoAccount: user.isDemoAccount,
+        active: user.active,
       },
     });
   } catch (err) {
@@ -356,6 +399,15 @@ router.patch(
     }
 
     try {
+      const existingAccount = await User.findById(userId).select("role dept").lean();
+      if (!existingAccount) {
+        res.status(401).json({ message: "Your account no longer exists. Please login again." });
+        return;
+      }
+      if (existingAccount.role === "officer" && dept !== existingAccount.dept) {
+        res.status(403).json({ message: "Department and jurisdiction are managed by an administrator." });
+        return;
+      }
       const existingUser = await User.findOne({ email, _id: { $ne: userId } }).select("_id").exec();
       if (existingUser) {
         res.status(409).json({ message: "That email address is already in use." });
@@ -367,7 +419,7 @@ router.patch(
         { $set: { name, email, dept } },
         { new: true, runValidators: true }
       )
-        .select("_id name email dept role")
+        .select("_id name email dept role departmentId jurisdiction isDemoAccount active")
         .exec();
       if (!updatedUser) {
         res.clearCookie(sessionCookieName, cookieOptions);
@@ -384,6 +436,10 @@ router.patch(
           dept: updatedUser.dept,
           role: updatedUser.role,
           isAdmin: updatedUser.role === "admin",
+          departmentId: updatedUser.departmentId?.toString(),
+          jurisdiction: updatedUser.jurisdiction,
+          isDemoAccount: updatedUser.isDemoAccount,
+          active: updatedUser.active,
         },
       });
     } catch (err) {
@@ -414,11 +470,14 @@ router.delete("/delete-account", requireAuthenticated, async (req, res: Response
   }
 
   try {
-    const deletedUser = await User.findByIdAndDelete(userId).select("_id").exec();
+    const deletedUser = await User.findByIdAndDelete(userId).select("_id role").exec();
     if (!deletedUser) {
       res.clearCookie(sessionCookieName, cookieOptions);
       res.status(404).json({ message: "Your account no longer exists." });
       return;
+    }
+    if (deletedUser.role === "officer") {
+      await Department.updateOne({ authorizedOfficers: deletedUser._id }, { $pull: { authorizedOfficers: deletedUser._id } });
     }
 
     res.clearCookie(sessionCookieName, cookieOptions);
@@ -473,14 +532,28 @@ router.patch(
     }
 
     try {
+      const previousUser = await User.findById(id).select("role departmentId").exec();
+      if (!previousUser) {
+        res.status(404).json({ message: "That account no longer exists." });
+        return;
+      }
+      const update = previousUser.role === "officer"
+        ? { $set: { role: req.body.role, isDemoAccount: false }, $unset: { departmentId: 1, jurisdiction: 1 } }
+        : { $set: { role: req.body.role } };
       const user = await User.findByIdAndUpdate(
         id,
-        { $set: { role: req.body.role } },
+        update,
         { new: true, runValidators: true }
       ).select("_id name email dept role").exec();
       if (!user) {
         res.status(404).json({ message: "That account no longer exists." });
         return;
+      }
+      if (previousUser.role === "officer") {
+        await Department.updateOne(
+          { authorizedOfficers: previousUser._id },
+          { $pull: { authorizedOfficers: previousUser._id } }
+        );
       }
       res.json({
         message: "Account role updated.",
@@ -516,10 +589,16 @@ router.delete(
     }
 
     try {
-      const deletedUser = await User.findByIdAndDelete(id).select("_id").exec();
+      const deletedUser = await User.findByIdAndDelete(id).select("_id role").exec();
       if (!deletedUser) {
         res.status(404).json({ message: "That account no longer exists." });
         return;
+      }
+      if (deletedUser.role === "officer") {
+        await Department.updateOne(
+          { authorizedOfficers: deletedUser._id },
+          { $pull: { authorizedOfficers: deletedUser._id } }
+        );
       }
       res.json({ message: "Account deleted successfully." });
     } catch (err) {
