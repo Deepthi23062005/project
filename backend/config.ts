@@ -6,18 +6,64 @@ const backendDirectory = dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: resolve(backendDirectory, ".env") });
 dotenv.config({ path: resolve(backendDirectory, "..", ".env"), override: false });
 
-const frontendUrl = new URL(process.env.FRONTEND_URL ?? "http://localhost:5173");
-if (frontendUrl.protocol !== "http:" && frontendUrl.protocol !== "https:") {
-  throw new Error("FRONTEND_URL must use HTTP or HTTPS.");
+const isProduction = process.env.NODE_ENV === "production";
+const allowLocalDevelopmentOrigins =
+  !isProduction || process.env.CORS_ALLOW_LOCALHOST?.trim().toLowerCase() === "true";
+const frontendUrl = process.env.FRONTEND_URL?.trim() || (isProduction ? "" : "http://localhost:5173");
+const configuredOrigins = [
+  frontendUrl,
+  ...(process.env.CORS_ALLOWED_ORIGINS ?? "").split(",").map((origin) => origin.trim()),
+].filter(Boolean);
+
+if (isProduction && configuredOrigins.length === 0) {
+  throw new Error("Set FRONTEND_URL or CORS_ALLOWED_ORIGINS to configure production CORS.");
 }
 
-const trustedFrontendOrigin = frontendUrl.origin;
+function parseConfiguredOrigin(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`Invalid CORS origin: ${value}`);
+  }
+  if (
+    (url.protocol !== "http:" && url.protocol !== "https:") ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(`CORS origins must be HTTP(S) origins without a path: ${value}`);
+  }
+  return url.origin;
+}
+
+const trustedFrontendOrigins = new Set(configuredOrigins.map(parseConfiguredOrigin));
+if (allowLocalDevelopmentOrigins) {
+  for (const host of ["localhost", "127.0.0.1"]) {
+    for (const port of [5173, 5174, 5175]) {
+      trustedFrontendOrigins.add(`http://${host}:${port}`);
+    }
+  }
+}
+
+if (isProduction && allowLocalDevelopmentOrigins) {
+  console.warn("CORS_ALLOW_LOCALHOST is enabled; unset it in production deployments.");
+}
 
 export function isTrustedFrontendOrigin(origin: string | undefined): boolean {
   if (!origin) return false;
 
   try {
-    return new URL(origin).origin === trustedFrontendOrigin;
+    const url = new URL(origin);
+    return (
+      url.origin === origin &&
+      url.pathname === "/" &&
+      !url.search &&
+      !url.hash &&
+      trustedFrontendOrigins.has(url.origin)
+    );
   } catch {
     return false;
   }

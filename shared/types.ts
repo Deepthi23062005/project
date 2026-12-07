@@ -11,8 +11,12 @@ export interface PublicUser {
   name: string;
   email: string;
   dept: string;
-  role: "citizen" | "worker" | "admin";
+  role: "citizen" | "worker" | "officer" | "admin";
   isAdmin?: boolean;
+  departmentId?: string;
+  jurisdiction?: string;
+  isDemoAccount?: boolean;
+  active?: boolean;
 }
 
 // What the browser sends to POST /api/signup
@@ -27,6 +31,7 @@ export interface SignupBody {
 export interface LoginBody {
   email: string;
   password: string;
+  loginAs?: "officer";
 }
 
 export interface ProfileUpdateBody {
@@ -51,11 +56,55 @@ export interface DashboardAnalytics {
   recurringTrend: Array<{ month: string; count: number }>;
 }
 
+export interface DepartmentDirectoryRecord {
+  _id: string;
+  name: string;
+  authorityName: string;
+  state: string;
+  district: string;
+  cityTaluk: string;
+  jurisdiction: string;
+  categories: string[];
+  officialWebsite?: string;
+  contactPhone?: string;
+  contactEmail?: string;
+  contactVerifiedAt?: string | null;
+  contactVerificationEvidence?: string;
+  contactDetailsVerified?: boolean;
+  jurisdictionVerified?: boolean;
+  jurisdictionVerifiedAt?: string | null;
+  jurisdictionVerificationEvidence?: string;
+  isDemonstration?: boolean;
+  active: boolean;
+}
+
+export interface DepartmentSuggestion {
+  department: DepartmentDirectoryRecord;
+  reason: string;
+}
+
+export interface OfficerDashboardSummary {
+  total: number;
+  awaitingAcknowledgement: number;
+  inProgress: number;
+  awaitingVerification: number;
+  resolved: number;
+  overdue: number;
+}
+
+export interface OfficerAccount extends PublicUser {
+  departmentName: string;
+  jurisdiction: string;
+  active: boolean;
+  isDemoAccount: boolean;
+}
+
 // API replies include a message and may include a user or user list
 export interface ApiResponse {
   message: string;
   user?: PublicUser; // "?" means this field is optional
   users?: PublicUser[];
+  officers?: OfficerAccount[];
   asset?: any;
   assets?: any[];
   complaint?: any;
@@ -66,4 +115,32 @@ export interface ApiResponse {
   notifications?: any[];
   impact?: any;
   dashboard?: DashboardAnalytics;
+  departments?: DepartmentDirectoryRecord[];
+  department?: DepartmentDirectoryRecord;
+  suggestions?: DepartmentSuggestion[];
+  officerDashboard?: OfficerDashboardSummary;
+  heatmap?: {
+    zones: Array<{
+      key: string;
+      latitude: number;
+      longitude: number;
+      count: number;
+      highPriorityCount: number;
+      unresolvedCount: number;
+      repeated: boolean;
+      complaints: Array<{
+        id: string;
+        title: string;
+        category: string;
+        location: string;
+        status: string;
+        priority: string;
+        createdAt: string;
+      }>;
+    }>;
+    categories: string[];
+    statuses: string[];
+    unpositionedCount: number;
+    positionedCount: number;
+  };
 }

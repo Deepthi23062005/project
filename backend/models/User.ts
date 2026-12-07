@@ -12,7 +12,11 @@ export interface IUser {
   email: string;
   dept: string;
   password: string; // this is the HASH, never the real password
-  role: "citizen" | "worker" | "admin";
+  role: "citizen" | "worker" | "officer" | "admin";
+  departmentId?: mongoose.Types.ObjectId;
+  jurisdiction?: string;
+  isDemoAccount: boolean;
+  active: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -41,10 +45,14 @@ const userSchema = new Schema<IUser>(
     },
     role: {
       type: String,
-      enum: ["citizen", "worker", "admin"],
+      enum: ["citizen", "worker", "officer", "admin"],
       default: "citizen",
       required: true,
     },
+    departmentId: { type: Schema.Types.ObjectId, ref: "Department" },
+    jurisdiction: { type: String, trim: true, maxlength: 120 },
+    isDemoAccount: { type: Boolean, default: false, required: true },
+    active: { type: Boolean, default: true, required: true },
     password: {
       type: String,
       required: true,
