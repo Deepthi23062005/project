@@ -199,7 +199,7 @@ try {
   }
   console.log("Connected to MongoDB");
   app.listen(port, () => {
-    console.log(`VV Login API is running at http://localhost:${port}`);
+    console.log(`VV Login API is running at http://deepuappu.duckdns.org:${port}`);
   });
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);

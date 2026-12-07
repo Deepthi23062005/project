@@ -9,7 +9,7 @@ dotenv.config({ path: resolve(backendDirectory, "..", ".env"), override: false }
 const isProduction = process.env.NODE_ENV === "production";
 const allowLocalDevelopmentOrigins =
   !isProduction || process.env.CORS_ALLOW_LOCALHOST?.trim().toLowerCase() === "true";
-const frontendUrl = process.env.FRONTEND_URL?.trim() || (isProduction ? "" : "http://localhost:5173");
+const frontendUrl = process.env.FRONTEND_URL?.trim() || (isProduction ? "" : "http://deepuappu.duckdns.org:5173");
 const configuredOrigins = [
   frontendUrl,
   ...(process.env.CORS_ALLOWED_ORIGINS ?? "").split(",").map((origin) => origin.trim()),
@@ -40,13 +40,6 @@ function parseConfiguredOrigin(value: string): string {
 }
 
 const trustedFrontendOrigins = new Set(configuredOrigins.map(parseConfiguredOrigin));
-if (allowLocalDevelopmentOrigins) {
-  for (const host of ["localhost", "127.0.0.1"]) {
-    for (const port of [5173, 5174, 5175]) {
-      trustedFrontendOrigins.add(`http://${host}:${port}`);
-    }
-  }
-}
 
 if (isProduction && allowLocalDevelopmentOrigins) {
   console.warn("CORS_ALLOW_LOCALHOST is enabled; unset it in production deployments.");
@@ -62,7 +55,14 @@ export function isTrustedFrontendOrigin(origin: string | undefined): boolean {
       url.pathname === "/" &&
       !url.search &&
       !url.hash &&
-      trustedFrontendOrigins.has(url.origin)
+      (
+        trustedFrontendOrigins.has(url.origin) ||
+        (allowLocalDevelopmentOrigins &&
+          url.protocol === "http:" &&
+          (url.hostname === "localhost" || url.hostname === "127.0.0.1") &&
+          Number(url.port || "80") >= 1 &&
+          Number(url.port || "80") <= 65535)
+      )
     );
   } catch {
     return false;
